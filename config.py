@@ -23,6 +23,8 @@ FINALISTS = 5
 # Rule 8: weights (percent). Morningstar / ET Money are typed in on the website.
 FINAL_WEIGHTS = {"alpha": 25, "sharpe": 20, "sortino": 20, "stdev": 10,
                  "beta": 5, "r2": 5, "ter": 15}
+# Final score = risk measures + 3-year rolling + 5-year rolling (shares add to 1)
+FINAL_BLEND = {"measures": 0.60, "roll3": 0.20, "roll5": 0.20}
 RATINGS_SHARE = 0.15              # share given to star ratings once you enter them
 HISTORY_QUARTERS = 12
 
