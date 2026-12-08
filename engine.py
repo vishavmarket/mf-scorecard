@@ -1,0 +1,458 @@
+"""Applies the 8 research rules to every category and writes data/results.json."""
+import json, pathlib, re, sqlite3, sys
+import numpy as np, pandas as pd
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import config as C
+
+DATA = ROOT / "data"
+
+# ---------------------------------------------------------------- universe
+CATS = [(r"large & mid", "Large & Mid Cap"), (r"large cap", "Large Cap"), (r"mid cap", "Mid Cap"),
+        (r"small cap", "Small Cap"), (r"multi cap", "Multi Cap"), (r"flexi cap", "Flexi Cap"),
+        (r"focused", "Focused"), (r"value|contra", "Value & Contra"), (r"dividend yield", "Dividend Yield"),
+        (r"elss", "ELSS (Tax Saver)"), (r"sectoral|thematic", "THEME"),
+        (r"aggressive hybrid", "Aggressive Hybrid"), (r"balanced hybrid", "Balanced Hybrid"),
+        (r"balanced advantage|dynamic asset", "Balanced Advantage"), (r"multi asset", "Multi Asset Allocation"),
+        (r"equity savings", "Equity Savings"), (r"conservative hybrid", "Conservative Hybrid")]
+THEMES = [(r"\bus\b|u\.s\.|global|international|world|nasdaq|china|japan|europe|asia|overseas|taiwan", "International"),
+          (r"bank|financial|bfsi", "Banking & Financial Services"),
+          (r"pharma|health", "Pharma & Healthcare"),
+          (r"tech|digital|teck", "Technology"),
+          (r"\bpsu\b", "PSU"),
+          (r"infra|t\.i\.g\.e\.r|build india|power", "Infrastructure"),
+          (r"consum|fmcg", "Consumption"),
+          (r"manufactur|auto|transport|mobility", "Manufacturing & Auto"),
+          (r"energy|resources|commodit", "Energy & Resources"),
+          (r"\besg\b|responsible", "ESG"),
+          (r"\bmnc\b", "MNC"),
+          (r"business cycle|special|opportunit", "Business Cycle & Special Situations"),
+          (r"quantitative|quant fund|quant model|quant equity", "Quant Strategy")]
+NOT_GROWTH = r"idcw|idwc|dividend(?! yield)|bonus|payout|reinvest|income distribution|annual|monthly|quarterly|half yearly|weekly|daily"
+
+
+def classify(cat, name):
+    cat, name = str(cat).lower(), re.sub(r"bank of india", "boi", name.lower())
+    if not re.search(r"equity scheme|elss|hybrid scheme", cat):
+        return None, None
+    for pat, label in CATS:
+        if re.search(pat, cat):
+            if label != "THEME":
+                return label, "Hybrid" if "hybrid scheme" in cat else "Equity"
+            for tp, tl in THEMES:
+                if re.search(tp, name):
+                    return "Theme: " + tl, "Thematic"
+            return "Theme: Other", "Thematic"
+    return None, None
+
+
+# Funds whose scheme list still carries an old name (current names from the expense-ratio disclosure)
+RENAMED = {
+    "CANARA ROBECO EQUITY HYBRID FUND": "Canara Robeco Aggressive Hybrid Fund",
+    "DSP Regular Savings Fund": "DSP Conservative Hybrid Fund",
+    "HDFC Hybrid Equity Fund": "HDFC Aggressive Hybrid Fund",
+    "HDFC Hybrid Debt Fund": "HDFC Conservative Hybrid Fund",
+    "HDFC Multi-Asset Fund": "HDFC Multi Asset Allocation Fund",
+    "SBI EQUITY HYBRID FUND": "SBI Aggressive Hybrid Fund",
+    "Kotak Debt Hybrid": "Kotak Conservative Hybrid Fund",
+    "ICICI Prudential Equity & Debt Fund": "ICICI Prudential Aggressive Hybrid Fund",
+    "ICICI Prudential Multi-Asset Fund": "ICICI Prudential Multi Asset Allocation Fund",
+    "Aditya Birla Sun Life Equity Hybrid'95 Fund": "Aditya Birla Sun Life Aggressive Hybrid Fund",
+    "ICICI Prudential Regular Savings Fund": "ICICI Prudential Conservative Hybrid Fund",
+    "Aditya Birla Sun Life Regular Savings Fund": "Aditya Birla Sun Life Conservative Hybrid Fund",
+    "ICICI Prudential Focused Equity Fund": "ICICI Prudential Focused Fund",
+    "ICICI Prudential Dividend Yield Equity Fund": "ICICI Prudential Dividend Yield Fund",
+    "Tata ELSS Fund": "Tata ELSS - Tax Saver Fund",
+    "BANK OF INDIA MID & SMALL CAP EQUITY & DEBT FUND": "Bank of India Aggressive Hybrid Fund",
+    "ICICI Prudential Pharma Healthcare and Diagnostics (P.H.D) Fund": "ICICI Prudential Healthcare Fund",
+    "Baroda BNP Paribas Multi Asset Fund": "Baroda BNP Paribas Multi Asset Allocation Fund",
+    "WhiteOak Capital Pharma and Heathcare Fund": "WhiteOak Capital Pharma and Healthcare Fund",
+    "Canara Robeco Banking and Financials Services Fund": "Canara Robeco Banking and Financial Services Fund",
+}
+
+
+def short_name(n):
+    n = re.sub(r"\((?:formerly|erstwhile)[^)]*\)?", "", n, flags=re.I)
+    n = re.split(r"\s*[-–(]+\s*(?:direct|growth)\b|\s+direct\b|\s+growth(?=\s*(?:option|plan|-|$))", n, flags=re.I)[0]
+    return re.sub(r"\s+", " ", n).strip(" -–(")
+
+
+KEEP_CAPS = {"SBI", "HDFC", "ICICI", "DSP", "UTI", "ITI", "LIC", "MF", "JM", "HSBC", "PGIM", "MNC", "ESG",
+             "ELSS", "PSU", "BFSI", "BNP", "US", "COMMA", "NJ", "ONE", "IPO"}
+
+
+def tidy(n):
+    """Turn ALL-CAPS words in scheme names into normal capitals."""
+    return " ".join(w.capitalize() if w.isupper() and w.isalpha() and len(w) > 1 and w not in KEEP_CAPS else w for w in n.split())
+
+
+def load_nav(codes):
+    """Merge the two NAV histories; the database wins where both have a day."""
+    marks = ",".join(str(int(c)) for c in codes)
+    db = pd.read_sql(f"select scheme_code as schemeCode, date, nav from nav where scheme_code in ({marks})",
+                     sqlite3.connect(DATA / "funds.db"))
+    db["date"] = pd.to_datetime(db.date)
+    other = pd.concat([pd.read_parquet(DATA / f"nav_part_{i}.parquet", filters=[("schemeCode", "in", list(codes))])
+                       for i in range(10)])
+    nav = pd.concat([db, other[["schemeCode", "date", "nav"]]], ignore_index=True)
+    nav = nav[nav.nav > 0].drop_duplicates(["schemeCode", "date"], keep="first")
+    return nav.sort_values(["schemeCode", "date"])
+
+
+def drop_spikes(s):
+    """Remove one-day data errors: a jump of more than 20% that reverses on the next print."""
+    prev, nxt = s.shift(1), s.shift(-1)
+    bad = ((s / prev - 1).abs() > 0.2) & ((nxt / prev - 1).abs() < 0.1)
+    return s[~bad], int(bad.sum())
+
+
+def last_month_end(latest):
+    return (latest + pd.Timedelta(days=1)) - pd.offsets.MonthEnd(1)
+
+
+class Fund:
+    def __init__(self, s, as_of):
+        s = s[:as_of]
+        self.trade = s.index
+        self.first = s.index[0]
+        self.daily = s.reindex(pd.date_range(s.index[0], as_of)).ffill()
+
+    def at(self, d):
+        """NAV on date d (last published on or before d); None before launch."""
+        return float(self.daily[d]) if d >= self.first and d <= self.daily.index[-1] else None
+
+    def ret(self, a, b):
+        x, y = self.at(a), self.at(b)
+        return (y / x - 1) * 100 if x and y else None
+
+    def rolling(self, years):
+        t = self.trade[self.trade >= self.first + pd.DateOffset(years=years)]
+        if not len(t):
+            return pd.Series(dtype=float)
+        start = self.daily.reindex(t - pd.DateOffset(years=years)).values
+        return pd.Series(((self.daily.reindex(t).values / start) ** (1 / years) - 1) * 100, index=t)
+
+
+# ---------------------------------------------------------------- rules 2-4
+def points(diff):
+    if diff is None:
+        return None
+    if diff >= C.BIG_GAP: return 2
+    if diff > C.TIE_BAND: return 1
+    if diff >= -C.TIE_BAND: return 0
+    if diff >= -C.BIG_GAP: return -1
+    return -2
+
+
+def period_block(funds, periods):
+    """periods = [(label, start, end)]. Returns category averages and per-fund returns/points."""
+    rets = {c: [f.ret(a, b) for _, a, b in periods] for c, f in funds.items()}
+    avg = []
+    for i in range(len(periods)):
+        v = [r[i] for r in rets.values() if r[i] is not None]
+        avg.append(float(np.mean(v)) if v else None)
+    out = {}
+    for c, r in rets.items():
+        p = [points(None if x is None else x - avg[i]) for i, x in enumerate(r)]
+        have = [x for x in p if x is not None]
+        out[c] = {"r": r, "p": p, "score": sum(have), "n": len(have),
+                  "per": sum(have) / len(have) if have else None}
+    return {"labels": [p[0] for p in periods], "avg": avg, "funds": out}
+
+
+def quartile_block(funds, years, ytd_end):
+    periods = [(str(y), pd.Timestamp(y - 1, 12, 31), pd.Timestamp(y, 12, 31)) for y in years]
+    has_ytd = (ytd_end.month, ytd_end.day) != (12, 31)     # a December run has no part-year
+    if has_ytd:
+        periods.append((f"{ytd_end.year} YTD", pd.Timestamp(ytd_end.year - 1, 12, 31), ytd_end))
+    n_scored = len(years)
+    rets = {c: [f.ret(a, b) for _, a, b in periods] for c, f in funds.items()}
+    q = {c: [None] * len(periods) for c in funds}
+    pct = {c: [None] * len(periods) for c in funds}
+    for i in range(len(periods)):
+        col = pd.Series({c: r[i] for c, r in rets.items() if r[i] is not None}, dtype=float)
+        if len(col) < 4:
+            continue
+        rank = col.rank(ascending=False, method="min")
+        for c in col.index:
+            q[c][i] = int(np.ceil(rank[c] / len(col) * 4))
+            pct[c][i] = float((len(col) - rank[c]) / (len(col) - 1) * 100)
+    out = {}
+    for c in funds:
+        have = [x for x in q[c][:n_scored] if x is not None]    # YTD is shown, not scored
+        n = len(have)
+        q1, q4 = have.count(1), have.count(4)
+        half = sum(x <= 2 for x in have) / n if n else 0
+        flags = {"q1_all10": n >= 10 and q1 == n, "q1_7": q1 >= 7, "q1_5": q1 >= 5,
+                 "no_q4": n >= 5 and q4 == 0, "never_q1": q1 == 0,
+                 "top_half_80": n >= 5 and half >= .8, "top_half_70": n >= 5 and half >= .7}
+        w = C.QUARTILE_WEIGHTS
+        got = sum(w[k] for k, v in flags.items() if v and k != "never_q1")
+        got += w["never_q1"] if (n and not flags["never_q1"]) else 0
+        checklist = got / sum(w.values()) * 100
+        ps = [x for x in pct[c][:n_scored] if x is not None]
+        avgp = float(np.mean(ps)) if ps else 0.0
+        out[c] = {"r": rets[c], "q": q[c], "n": n, "q1": q1, "q4": q4, "half": half * 100,
+                  "flags": flags, "checklist": checklist, "avgpct": avgp,
+                  "score": C.QUARTILE_CHECKLIST_SHARE * checklist + (1 - C.QUARTILE_CHECKLIST_SHARE) * avgp}
+    return {"labels": [p[0] for p in periods], "funds": out}
+
+
+# ---------------------------------------------------------------- rules 6-7
+EDGES = [-np.inf, 0, 8, 10, 12, 15, 20, np.inf]
+
+
+def distribution(x):
+    if not len(x):
+        return None
+    v = x.values
+    d = [float(((v >= lo) & (v < hi)).mean() * 100) for lo, hi in zip(EDGES[:-1], EDGES[1:])]
+    return {"n": int(len(v)), "buckets": d, "gt10": float((v >= 10).mean() * 100),
+            "gt12": float((v >= 12).mean() * 100), "gt15": float((v >= 15).mean() * 100),
+            "avg": float(v.mean()), "min": float(v.min()), "max": float(v.max())}
+
+
+def rolling_block(funds, top, years):
+    series = {c: funds[c].rolling(years) for c in top}
+    usable = [c for c in top if len(series[c]) >= 250]       # about a year of windows
+    start = max((series[c].index[0] for c in usable), default=None)
+    out = {c: {"common": distribution(series[c][start:]) if c in usable else None,
+               "full": distribution(series[c])} for c in top}
+    picks = {k: sorted(usable, key=lambda c: (-out[c]["common"][k], -out[c]["common"]["avg"]))[:3]
+             for k in ("gt10", "gt12", "gt15")}
+    return {"start": start.strftime("%d %b %Y") if start is not None else None, "funds": out, "picks": picks}
+
+
+# ---------------------------------------------------------------- rule 8
+def month_returns(fund, ends):
+    v = np.array([fund.at(d) if fund.at(d) else np.nan for d in ends])
+    return v[1:] / v[:-1] - 1
+
+
+def risk_metrics(r, b, rf):
+    ex, bx = r - rf, b - rf
+    sd = r.std(ddof=1) * np.sqrt(12)
+    down = np.sqrt(np.mean(np.minimum(ex, 0) ** 2)) * np.sqrt(12)
+    beta = np.cov(ex, bx, ddof=1)[0, 1] / bx.var(ddof=1)
+    return {"alpha": float((ex.mean() - beta * bx.mean()) * 12 * 100),
+            "sharpe": float(ex.mean() * 12 / sd), "sortino": float(ex.mean() * 12 / down),
+            "stdev": float(sd * 100), "beta": float(beta), "r2": float(np.corrcoef(ex, bx)[0, 1] ** 2)}
+
+
+LOWER_IS_BETTER = {"stdev", "beta", "ter"}
+
+
+def metric_scores(table):
+    """table: {code: metrics}. Percentile (0-100) of every fund against category peers."""
+    df = pd.DataFrame(table).T
+    out = pd.DataFrame(index=df.index)
+    for k in C.FINAL_WEIGHTS:
+        col = pd.to_numeric(df[k], errors="coerce")
+        n = col.count()
+        rank = col.rank(ascending=k not in LOWER_IS_BETTER)
+        out[k] = ((rank - 1) / (n - 1) * 100) if n > 1 else 50.0
+        out[k] = out[k].fillna(50.0)       # unknown value = neutral
+    out["total"] = sum(out[k] * w for k, w in C.FINAL_WEIGHTS.items()) / sum(C.FINAL_WEIGHTS.values())
+    return out
+
+
+NICE = {"alpha": "Alpha", "sharpe": "Sharpe", "sortino": "Sortino", "stdev": "Std dev",
+        "beta": "Beta", "r2": "R²", "ter": "Expense ratio"}
+
+
+def explain(c, k, hist, names, qret, qavg):
+    """Why did fund c's rank change between quarter k-1 and k?"""
+    prev, cur = hist[k - 1], hist[k]
+    a, b = prev["rank"].get(c), cur["rank"].get(c)
+    if a is None or b is None or a == b:
+        return None
+    up = b < a
+    delta = {m: (cur["scores"].loc[c, m] - prev["scores"].loc[c, m]) * w / 100
+             for m, w in C.FINAL_WEIGHTS.items() if m != "ter"}
+    drivers = sorted(delta, key=lambda m: delta[m], reverse=up)
+    drivers = [m for m in drivers if (delta[m] > 1) == up and abs(delta[m]) > 1][:2]
+    parts = []
+    for m in drivers:
+        x, y = prev["metrics"][c][m], cur["metrics"][c][m]
+        p, q = prev["scores"].loc[c, m], cur["scores"].loc[c, m]
+        parts.append(f"{NICE[m]} now beats {q:.0f}% of peers, was {p:.0f}% (value {x:.2f} → {y:.2f})")
+    if parts:
+        why = ("Moved up relative to peers: " if up else "Moved down relative to peers: ") + "; ".join(parts)
+    else:
+        movers = [o for o in cur["rank"] if o != c and o in prev["rank"]
+                  and ((prev["rank"][o] > a) != (cur["rank"][o] > b))]
+        who = ", ".join(names[o] for o in movers[:2]) or "other funds"
+        why = f"Own score was broadly steady; the change comes from {who} {'weakening' if up else 'improving'}"
+    if qret.get(c) is not None and qavg is not None:
+        why += f". Return since last quarter end {qret[c]:.1f}% vs category {qavg:.1f}%"
+    return why + "."
+
+
+# ---------------------------------------------------------------- expense ratio
+STOP = r"\b(fund|plan|scheme|the|of|and|an|open|ended|option|india)\b"
+
+
+def key(n):
+    n = n.lower().replace("&", " and ")
+    n = re.sub(r"\(.*?\)", " ", n)
+    n = re.sub(STOP, " ", n)
+    return re.sub(r"[^a-z0-9]", "", n)
+
+
+def ter_lookup():
+    t = pd.read_csv(DATA / "ter.csv")
+    return {key(r["Scheme Name"]): r["Direct Plan - Total TER (%)"] for _, r in t.iterrows()
+            if r["Direct Plan - Total TER (%)"] > 0}
+
+
+# ---------------------------------------------------------------- main
+def main():
+    meta = pd.read_csv(DATA / "schemes.csv")
+    universe = {}
+    for r in meta.itertuples():
+        name = str(r.Scheme_NAV_Name)
+        low = name.lower()
+        if "direct" not in low or re.search(NOT_GROWTH, low) or "close" in str(r.Scheme_Type).lower():
+            continue
+        cat, group = classify(r.Scheme_Category, name)
+        if cat:
+            nm = short_name(name)
+            universe[int(r.Scheme_Code)] = {"name": tidy(RENAMED.get(nm, nm)), "cat": cat,
+                                            "group": group, "amc": r.AMC}
+    wanted = set(universe) | {C.N100, C.MID150, C.SMALL250, C.N500, C.LIQUID}
+    nav = load_nav(wanted)
+    latest = nav.date.max()
+    as_of = last_month_end(latest) if len(sys.argv) < 2 else pd.Timestamp(sys.argv[1])
+    print("latest NAV", latest.date(), "| research as of", as_of.date())
+    series, spikes = {}, 0
+    for c, g in nav.groupby("schemeCode"):
+        series[int(c)], k = drop_spikes(g.set_index("date").nav)
+        spikes += k
+
+    funds, stale = {}, []
+    for c in list(universe):
+        s = series.get(c)
+        if s is None or s.index.max() < latest - pd.Timedelta(days=12) or s.index.min() > as_of - pd.DateOffset(months=3):
+            del universe[c]
+            continue
+        funds[c] = Fund(s, as_of)
+        if (as_of - funds[c].trade[-1]).days > 4:
+            stale.append(universe[c]["name"])
+    bench = {c: Fund(series[c], as_of) for c in (C.N100, C.MID150, C.SMALL250, C.N500, C.LIQUID)}
+    for code, f in bench.items():
+        assert (as_of - f.trade[-1]).days <= 4, f"benchmark {code} has no NAV near {as_of.date()}"
+    assert len(stale) < 0.02 * len(universe), f"{len(stale)} funds lack a NAV near quarter end - check data sources"
+    print("funds:", len(universe), "| one-day spikes removed:", spikes, "| stale at quarter end:", stale)
+
+    ters = ter_lookup()
+    for c, u in universe.items():
+        u["ter"] = ters.get(key(u["name"]))
+    print("expense ratio matched:", sum(u["ter"] is not None for u in universe.values()))
+
+    qends = pd.date_range(end=as_of, periods=C.N_QUARTERS + 1, freq="QE")
+    quarters = [(f"{['Mar','Jun','Sep','Dec'][b.quarter-1]}-{b.year % 100}", a, b) for a, b in zip(qends[:-1], qends[1:])]
+    last_year = as_of.year if (as_of.month, as_of.day) == (12, 31) else as_of.year - 1
+    years5 = [(str(y), pd.Timestamp(y - 1, 12, 31), pd.Timestamp(y, 12, 31)) for y in range(last_year - C.N_YEARS + 1, last_year + 1)]
+    years10 = list(range(last_year - C.N_QUARTILE_YEARS + 1, last_year + 1))
+    hist_ends = list(pd.date_range(end=as_of, periods=C.HISTORY_QUARTERS, freq="QE"))
+    if hist_ends[-1] != as_of:
+        hist_ends.append(as_of)          # latest month, on top of the 12 quarter ends
+
+    categories = {}
+    for cat in sorted({u["cat"] for u in universe.values()}):
+        codes = [c for c, u in universe.items() if u["cat"] == cat]
+        fs = {c: funds[c] for c in codes}
+        names = {c: universe[c]["name"] for c in codes}
+        group = universe[codes[0]]["group"]
+        Q = period_block(fs, quarters)
+        Y = period_block(fs, years5)
+        T = quartile_block(fs, years10, as_of)
+
+        # rule 5
+        full = [c for c in codes if Q["funds"][c]["n"] == C.N_QUARTERS and Y["funds"][c]["n"] == C.N_YEARS]
+        old = [c for c in full if funds[c].first <= as_of - pd.DateOffset(years=C.MIN_HISTORY_YEARS)]
+        relaxed = len(old) < C.TOP_N
+        eligible = full if relaxed else old
+        comp = {}
+        for c in eligible:
+            a = (Q["funds"][c]["per"] + 2) / 4 * 100
+            b = (Y["funds"][c]["per"] + 2) / 4 * 100
+            t = T["funds"][c]["score"]
+            comp[c] = {"quarterly": a, "yearly": b, "quartile": t,
+                       "total": C.COMPOSITE["quarterly"] * a + C.COMPOSITE["yearly"] * b + C.COMPOSITE["quartile"] * t}
+        order = sorted(comp, key=lambda c: (-round(comp[c]["total"], 4), -comp[c]["yearly"], -T["funds"][c]["avgpct"]))
+        top = order[:C.TOP_N]
+
+        entry = {"group": group, "relaxed": relaxed, "count": len(codes), "eligible": len(eligible),
+                 "quarterly": Q, "yearly": Y, "quartile": T, "composite": comp, "order": order, "top": top}
+
+        if len(top) >= 3:
+            R3, R5 = rolling_block(fs, top, 3), rolling_block(fs, top, 5)
+
+            def roll_score(c):
+                v = [R["funds"][c]["common"][k] for R in (R3, R5) if R["funds"][c]["common"] for k in ("gt10", "gt12", "gt15")]
+                return float(np.mean(v)) if v else 0.0
+
+            rs = {c: roll_score(c) for c in top}
+            picked = {c for R in (R3, R5) for lst in R["picks"].values() for c in lst}
+            finalists = sorted(top, key=lambda c: (c not in picked, -rs[c], order.index(c)))[:C.FINALISTS]
+
+            # rule 8, today and for each of the last 12 quarter-ends
+            bname, weights = C.BENCHMARKS.get(cat, C.DEFAULT_BENCHMARK)
+            hist = []
+            for end in hist_ends:
+                ends = pd.date_range(end=end, periods=37, freq="ME")
+                rf = month_returns(bench[C.LIQUID], ends)
+                b = sum(w * month_returns(bench[code], ends) for code, w in weights.items())
+                table = {}
+                for c in codes:
+                    if funds[c].first <= ends[0]:
+                        table[c] = {**risk_metrics(month_returns(funds[c], ends), b, rf), "ter": universe[c]["ter"]}
+                scores = metric_scores(table)
+                have = [c for c in finalists if c in table]
+                ranked = sorted(have, key=lambda c: -scores.loc[c, "total"])
+                hist.append({"end": end, "metrics": table, "scores": scores,
+                             "rank": {c: i + 1 for i, c in enumerate(ranked)}})
+            H = []
+            for k, h in enumerate(hist):
+                end = h["end"]
+                start = end - pd.offsets.QuarterEnd(1)
+                qr = {c: funds[c].ret(start, end) for c in codes}
+                vals = [v for v in qr.values() if v is not None]
+                qavg = float(np.mean(vals)) if vals else None
+                H.append({"label": end.strftime("%b-%y"),
+                          "rank": h["rank"],
+                          "score": {c: float(h["scores"].loc[c, "total"]) for c in h["rank"]},
+                          "why": {c: explain(c, k, hist, names, qr, qavg) for c in h["rank"]} if k else {}})
+            now = hist[-1]
+            final = {c: {**now["metrics"][c], "pct": {m: float(now["scores"].loc[c, m]) for m in C.FINAL_WEIGHTS},
+                         "total": float(now["scores"].loc[c, "total"])} for c in finalists}
+            final_order = sorted(finalists, key=lambda c: -final[c]["total"])
+            entry.update({"roll3": R3, "roll5": R5, "rollScore": rs, "finalists": final_order,
+                          "final": final, "history": H, "benchmark": bname, "peers": len(now["metrics"])})
+        categories[cat] = entry
+
+    used = {c: {**u, "since": funds[c].first.strftime("%b %Y")} for c, u in universe.items()}
+    out = {"asOf": as_of.strftime("%d %b %Y"), "latestNav": latest.strftime("%d %b %Y"),
+           "funds": used, "categories": categories,
+           "config": {"bigGap": C.BIG_GAP, "tie": C.TIE_BAND, "qw": C.QUARTILE_WEIGHTS,
+                      "qShare": C.QUARTILE_CHECKLIST_SHARE, "composite": C.COMPOSITE,
+                      "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "ratingShare": C.RATINGS_SHARE}}
+
+    def clean(o):
+        if isinstance(o, dict): return {str(k): clean(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)): return [clean(v) for v in o]
+        if isinstance(o, (bool, np.bool_)): return bool(o)
+        if isinstance(o, (float, np.floating)): return None if not np.isfinite(o) else round(float(o), 2)
+        if isinstance(o, np.integer): return int(o)
+        return o
+
+    (DATA / "results.json").write_text(json.dumps(clean(out), separators=(",", ":"), ensure_ascii=False))
+    for cat, e in categories.items():
+        win = used[e["finalists"][0]]["name"] if e.get("finalists") else "-"
+        print(f"{cat:45s} funds={e['count']:3d} eligible={e['eligible']:3d} {'(5y)' if e['relaxed'] else '    '} #1 {win}")
+
+
+if __name__ == "__main__":
+    main()
