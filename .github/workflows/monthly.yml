@@ -1,0 +1,53 @@
+name: Monthly fund scorecard
+
+on:
+  schedule:
+    - cron: "30 4 8 * *"        # 10:00 IST on the 8th of every month
+  workflow_dispatch:            # the "Run workflow" button
+    inputs:
+      as_of:
+        description: "Optional month end, e.g. 2026-09-30. Leave empty for the latest."
+        required: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python src/fetch.py
+      - run: python src/engine.py $AS_OF
+        env:
+          AS_OF: ${{ inputs.as_of }}
+      - run: python src/build_site.py
+      - run: mkdir public && cp site/index.html public/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+      - name: Record the run (keeps the monthly schedule active)
+        run: |
+          date -u > last_run.txt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add last_run.txt
+          git commit -m "Monthly run"
+          git push
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
