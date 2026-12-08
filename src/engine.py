@@ -261,6 +261,35 @@ NICE = {"alpha": "Alpha", "sharpe": "Sharpe", "sortino": "Sortino", "stdev": "St
         "beta": "Beta", "r2": "R²", "ter": "Expense ratio"}
 
 
+def rolling_scores(series, finalists, end):
+    """Rolling score (0-100) per finalist as known on `end`: average share of periods at >=10, >=12
+    and >=15%. Same dates as the rolling tabs (common to the top 6). None if any finalist has under
+    a year of periods, so that no fund is compared with one that lacks the figure."""
+    cut = {c: v[:end] for c, v in series.items()}
+    usable = [c for c, v in cut.items() if len(v) >= 250]
+    if any(c not in usable for c in finalists):
+        return None
+    start = max(cut[c].index[0] for c in usable)
+    return {c: float(np.mean([(cut[c][start:].values >= t).mean() * 100 for t in (10, 12, 15)])) for c in finalists}
+
+
+def final_totals(scores, rolls, finalists):
+    """Blend risk-measure score with rolling scores; unavailable parts are left out and re-weighted."""
+    out = {}
+    for c in finalists:
+        if c not in scores.index:
+            continue
+        parts = {"measures": float(scores.loc[c, "total"])}
+        parts.update({k: v[c] for k, v in rolls.items() if v})
+        used = sum(C.FINAL_BLEND[k] for k in parts)
+        out[c] = {"parts": parts, "weights": {k: C.FINAL_BLEND[k] / used for k in parts},
+                  "total": sum(v * C.FINAL_BLEND[k] for k, v in parts.items()) / used}
+    return out
+
+
+ROLL_NAME = {"roll3": "3-year rolling score", "roll5": "5-year rolling score"}
+
+
 def explain(c, k, hist, names, qret, qavg):
     """Why did fund c's rank change between quarter k-1 and k?"""
     prev, cur = hist[k - 1], hist[k]
@@ -268,22 +297,32 @@ def explain(c, k, hist, names, qret, qavg):
     if a is None or b is None or a == b:
         return None
     up = b < a
-    delta = {m: (cur["scores"].loc[c, m] - prev["scores"].loc[c, m]) * w / 100
+    now, was = cur["blend"][c], prev["blend"][c]
+    delta = {m: (cur["scores"].loc[c, m] - prev["scores"].loc[c, m]) * w / 100 * now["weights"]["measures"]
              for m, w in C.FINAL_WEIGHTS.items() if m != "ter"}
+    for r in ROLL_NAME:
+        if r in now["parts"] and r in was["parts"]:
+            delta[r] = (now["parts"][r] - was["parts"][r]) * now["weights"][r]
     drivers = sorted(delta, key=lambda m: delta[m], reverse=up)
     drivers = [m for m in drivers if (delta[m] > 1) == up and abs(delta[m]) > 1][:2]
     parts = []
     for m in drivers:
+        if m in ROLL_NAME:
+            parts.append(f"{ROLL_NAME[m]} {was['parts'][m]:.0f} → {now['parts'][m]:.0f}")
+            continue
         x, y = prev["metrics"][c][m], cur["metrics"][c][m]
         p, q = prev["scores"].loc[c, m], cur["scores"].loc[c, m]
         parts.append(f"{NICE[m]} now beats {q:.0f}% of peers, was {p:.0f}% (value {x:.2f} → {y:.2f})")
     if parts:
-        why = ("Moved up relative to peers: " if up else "Moved down relative to peers: ") + "; ".join(parts)
+        why = ("Moved up: " if up else "Moved down: ") + "; ".join(parts)
     else:
         movers = [o for o in cur["rank"] if o != c and o in prev["rank"]
                   and ((prev["rank"][o] > a) != (cur["rank"][o] > b))]
         who = ", ".join(names[o] for o in movers[:2]) or "other funds"
         why = f"Own score was broadly steady; the change comes from {who} {'weakening' if up else 'improving'}"
+    added = [ROLL_NAME[r] for r in ROLL_NAME if r in now["parts"] and r not in was["parts"]]
+    if added:
+        why += f". The {' and '.join(added)} started counting here"
     if qret.get(c) is not None and qavg is not None:
         why += f". Return since last quarter end {qret[c]:.1f}% vs category {qavg:.1f}%"
     return why + "."
@@ -401,6 +440,7 @@ def main():
             # rule 8, today and for each of the last 12 quarter-ends
             bname, weights = C.BENCHMARKS.get(cat, C.DEFAULT_BENCHMARK)
             hist = []
+            series = {n: {c: funds[c].rolling(y) for c in top} for n, y in (("roll3", 3), ("roll5", 5))}
             for end in hist_ends:
                 ends = pd.date_range(end=end, periods=37, freq="ME")
                 rf = month_returns(bench[C.LIQUID], ends)
@@ -410,9 +450,10 @@ def main():
                     if funds[c].first <= ends[0]:
                         table[c] = {**risk_metrics(month_returns(funds[c], ends), b, rf), "ter": universe[c]["ter"]}
                 scores = metric_scores(table)
-                have = [c for c in finalists if c in table]
-                ranked = sorted(have, key=lambda c: -scores.loc[c, "total"])
-                hist.append({"end": end, "metrics": table, "scores": scores,
+                rolls = {n: rolling_scores(series[n], finalists, end) for n in series}
+                blend = final_totals(scores, rolls, finalists)
+                ranked = sorted(blend, key=lambda c: -blend[c]["total"])
+                hist.append({"end": end, "metrics": table, "scores": scores, "blend": blend,
                              "rank": {c: i + 1 for i, c in enumerate(ranked)}})
             H = []
             for k, h in enumerate(hist):
@@ -423,11 +464,14 @@ def main():
                 qavg = float(np.mean(vals)) if vals else None
                 H.append({"label": end.strftime("%b-%y"),
                           "rank": h["rank"],
-                          "score": {c: float(h["scores"].loc[c, "total"]) for c in h["rank"]},
+                          "score": {c: h["blend"][c]["total"] for c in h["rank"]},
                           "why": {c: explain(c, k, hist, names, qr, qavg) for c in h["rank"]} if k else {}})
             now = hist[-1]
             final = {c: {**now["metrics"][c], "pct": {m: float(now["scores"].loc[c, m]) for m in C.FINAL_WEIGHTS},
-                         "total": float(now["scores"].loc[c, "total"])} for c in finalists}
+                         "measures": float(now["scores"].loc[c, "total"]),
+                         "roll3": now["blend"][c]["parts"].get("roll3"), "roll5": now["blend"][c]["parts"].get("roll5"),
+                         "weights": now["blend"][c]["weights"],
+                         "total": now["blend"][c]["total"]} for c in finalists}
             final_order = sorted(finalists, key=lambda c: -final[c]["total"])
             entry.update({"roll3": R3, "roll5": R5, "rollScore": rs, "finalists": final_order,
                           "final": final, "history": H, "benchmark": bname, "peers": len(now["metrics"])})
@@ -438,7 +482,7 @@ def main():
            "funds": used, "categories": categories,
            "config": {"bigGap": C.BIG_GAP, "tie": C.TIE_BAND, "qw": C.QUARTILE_WEIGHTS,
                       "qShare": C.QUARTILE_CHECKLIST_SHARE, "composite": C.COMPOSITE,
-                      "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "ratingShare": C.RATINGS_SHARE}}
+                      "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "blend": C.FINAL_BLEND, "ratingShare": C.RATINGS_SHARE}}
 
     def clean(o):
         if isinstance(o, dict): return {str(k): clean(v) for k, v in o.items()}

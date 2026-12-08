@@ -45,6 +45,7 @@ td.score,th.score{border-left:2px solid var(--accent);font-weight:600} td.sc,th.
 tr.top td:first-child{box-shadow:inset 3px 0 0 var(--accent);font-weight:600} tr.avg td{font-style:italic;color:var(--mute)}
 td.c2{background:var(--p2);color:var(--on-strong)} td.c1{background:var(--p1)} td.c0{background:var(--z)} td.cm1{background:var(--m1)} td.cm2{background:var(--m2);color:var(--on-strong)}
 td[data-w]{cursor:pointer}
+.tight th,.tight td{padding-left:5px;padding-right:5px}
 td.pin,th.pin{position:sticky;right:0;background:var(--panel);z-index:1}
 .readout{position:sticky;bottom:env(safe-area-inset-bottom,0px);background:var(--accent-soft);border:1px solid var(--accent);border-radius:6px;padding:8px 12px;margin-top:8px;font-size:13px;z-index:5}
 .warn{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 12px;margin:8px 0;font-size:13px}
@@ -136,9 +137,9 @@ function verdict(E, name){
   const weak = Object.entries(m.pct).filter(([k,v]) => v <= 30).map(([k]) => NICE[k]);
   const longRank = E.order.map(String).indexOf(w) + 1;
   let h = warnings(name, E) + `<div class="verdict"><div class="mute">Rank 1 in ${esc(label(name))}</div><div class="win">${nm(w)}</div>
-  <p>Number ${longRank} of ${E.eligible} on long-term consistency (rules 2 to 4) and first of ${L.length} finalists on the 3-year risk measures.
+  <p>Number ${longRank} of ${E.eligible} on long-term consistency (rules 2 to 4) and first of ${L.length} finalists on the final score (risk measures plus rolling returns).
   ${best.length ? ` Stronger than most peers on ${best.join(', ')}.` : ''}${weak.length ? ` Weaker than most peers on ${weak.join(', ')}.` : ''}</p>
-  <div class="facts">${[['Final score', f(L[0].total)+' / 100'],['Consistency score', f(co.total)+' / 100'],['3-year alpha', f(m.alpha,2)],['Sharpe', f(m.sharpe,2)],['Std deviation', f(m.stdev)+'%'],['Expense ratio', F[w].ter === null ? '–' : f(F[w].ter,2)+'%']].map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('')}</div></div>`;
+  <div class="facts">${[['Final score', f(L[0].total)+' / 100'],['Consistency score', f(co.total)+' / 100'],['3Y rolling score', f(m.roll3,0)],['5Y rolling score', f(m.roll5,0)],['3-year alpha', f(m.alpha,2)],['Sharpe', f(m.sharpe,2)],['Std deviation', f(m.stdev)+'%'],['Expense ratio', F[w].ter === null ? '–' : f(F[w].ter,2)+'%']].map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('')}</div></div>`;
   h += `<h3>Finalists</h3><div class="scroll"><table><thead><tr><th>Fund</th><th>Quarter points<br>(20 quarters)</th><th>Year points<br>(5 years)</th><th>Years in Q1 / Q4</th><th>3Y rolling<br>≥12%</th><th>5Y rolling<br>≥12%</th><th class="score">Final score</th><th class="sc">Rank</th></tr></thead><tbody>`;
   L.forEach((x,i) => {
     const c = x.c, T = E.quartile.funds[c], r3 = E.roll3.funds[c].common, r5 = E.roll5.funds[c].common;
@@ -230,15 +231,19 @@ function bump(E){
 function finalTab(E){
   const L = finalList(E), W = CFG.finalW;
   const sel = (c,k,t) => `<select class="star" id="st-${k}-${c}" data-star="${c}" data-k="${k}" aria-label="${t} stars for ${nm(c)}"><option value="">–</option>${[1,2,3,4,5].map(v => `<option ${store[c] && store[c][k] == v ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-  let h = `<p>Measured over the 36 months to ${D.asOf} against <b>${esc(E.benchmark)}</b>. Each measure is scored 0 to 100 against ${E.peers} category peers, then weighted: ${Object.entries(W).map(([k,v]) => `${NICE[k]} ${v}%`).join(', ')}.</p>
-  <div class="scroll"><table><thead><tr><th>Fund</th><th>Expense %</th><th>Alpha</th><th>Sharpe</th><th>Sortino</th><th>Std dev %</th><th>Beta</th><th>R²</th><th>Morningstar<br>stars</th><th>ET Money<br>rating</th><th class="score">Measures<br>score</th><th class="sc">Final<br>score</th><th class="sc">Rank</th></tr></thead><tbody>`;
+  const w = E.final[E.finalists[0]].weights, pc = k => Math.round((w[k] || 0) * 100);
+  const five = w.roll5 !== undefined;
+  let h = `<p><b>Final score = ${pc('measures')}% risk measures + ${pc('roll3')}% 3-year rolling${five ? ` + ${pc('roll5')}% 5-year rolling` : ''}.</b> A rolling score is the average share of periods at 10%, 12% and 15% or more.</p>
+  ${five ? '' : '<div class="warn">Not every finalist has enough 5-year periods, so 5-year rolling returns are left out for this category.</div>'}
+  <p>Risk measures use the 36 months to ${D.asOf} against <b>${esc(E.benchmark)}</b>. Each measure is scored 0 to 100 against ${E.peers} category peers, then weighted: ${Object.entries(W).map(([k,v]) => `${NICE[k]} ${v}%`).join(', ')}.</p>
+  <div class="scroll"><table class="tight"><thead><tr><th>Rank and fund</th><th>Expense<br>%</th><th>Alpha</th><th>Sharpe</th><th>Sortino</th><th>Std<br>dev %</th><th>Beta</th><th>R²</th><th>Morning-<br>star</th><th>ET<br>Money</th><th class="score">Mea-<br>sures</th><th class="sc">3Y<br>rolling</th><th class="sc">5Y<br>rolling</th><th class="sc">Final<br>score</th></tr></thead><tbody>`;
   L.forEach((x,i) => {
     const c = x.c, m = E.final[c];
     const cell = (k,v,d) => `<td data-w="${nm(c)} · ${NICE[k]} ${f(v,d)} beats ${f(m.pct[k],0)}% of peers → ${f(m.pct[k]*W[k]/100,1)} of ${W[k]} points">${f(v,d)}</td>`;
-    h += `<tr class="${i ? '' : 'top'}"><td>${nm(c)}</td>${cell('ter',F[c].ter,2)}${cell('alpha',m.alpha,2)}${cell('sharpe',m.sharpe,2)}${cell('sortino',m.sortino,2)}${cell('stdev',m.stdev,1)}${cell('beta',m.beta,2)}${cell('r2',m.r2,2)}<td>${sel(c,'ms','Morningstar')}</td><td>${sel(c,'et','ET Money')}</td><td class="score">${f(x.base)}</td><td class="sc">${f(x.total)}</td><td class="sc">${i+1}</td></tr>`;
+    h += `<tr class="${i ? '' : 'top'}"><td>${i+1}. ${nm(c)}</td>${cell('ter',F[c].ter,2)}${cell('alpha',m.alpha,2)}${cell('sharpe',m.sharpe,2)}${cell('sortino',m.sortino,2)}${cell('stdev',m.stdev,1)}${cell('beta',m.beta,2)}${cell('r2',m.r2,2)}<td>${sel(c,'ms','Morningstar')}</td><td>${sel(c,'et','ET Money')}</td><td class="score">${f(m.measures)}</td><td>${f(m.roll3)}</td><td>${f(m.roll5)}</td><td class="sc">${f(x.total)}</td></tr>`;
   });
   h += `</tbody></table></div><div class="readout" id="readout">Select a measure to see its points. Morningstar and ET Money ratings are not freely downloadable: choose them above and they get ${CFG.ratingShare*100}% weight. They are saved in this browser only.</div>`;
-  h += `<h3>Rank over the last 3 years</h3><p class="small mute">Today’s finalists, re-measured at each quarter end, and at the latest month end, on the 36 months before it. Expense ratio is held at today’s value and star ratings are left out.</p>` + bump(E);
+  h += `<h3>Rank over the last 3 years</h3><p class="small mute">Today’s finalists, re-scored at each quarter end, and at the latest month end, using only the data available on that date. 5-year rolling counts from the date all finalists have a year of such periods. Expense ratio is held at today’s value and star ratings are left out.</p>` + bump(E);
   h += `<div class="scroll" style="margin-top:8px"><table><thead><tr><th>Fund</th>${E.history.map(q => `<th>${q.label}</th>`).join('')}</tr></thead><tbody>` + E.finalists.map(c => `<tr><td>${nm(c)}</td>${E.history.map(q => `<td>${q.rank[c] ? `${q.rank[c]} <span class="mute">(${f(q.score[c],0)})</span>` : '–'}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
   h += '<h3>Probable reason for each change</h3><p class="small mute">Worked out from the numbers. It cannot see fund manager changes, portfolio shifts or news.</p><div class="scroll"><table class="why"><thead><tr><th>Fund</th><th style="text-align:left">As of</th><th style="text-align:left">Rank</th><th style="text-align:left">Reason</th></tr></thead><tbody>';
   let rows = '';
@@ -252,14 +257,14 @@ function finalTab(E){
 /* ---------- method text ---------- */
 const W = CFG.qw;
 const HELP = {
-  verdict: ['How the verdict is reached', `<p>1. Funds are grouped by category. 2. Points for 20 quarters. 3. Points for 5 calendar years. 4. Quartile checklist over 10 years. These three give the consistency score and the top 6. 5 and 6. The top 6 are compared on 3-year and 5-year rolling returns, which picks 5 finalists. 7. Finalists are ranked on expense ratio and 3-year risk measures.</p>`],
+  verdict: ['How the verdict is reached', `<p>1. Funds are grouped by category. 2. Points for 20 quarters. 3. Points for 5 calendar years. 4. Quartile checklist over 10 years. These three give the consistency score and the top 6. 5 and 6. The top 6 are compared on 3-year and 5-year rolling returns, which picks 5 finalists. 7. Finalists are ranked on expense ratio and 3-year risk measures, combined with their 3-year and 5-year rolling returns.</p>`],
   quarterly: ['Quarterly points', `<p>Return = NAV at quarter end ÷ NAV at previous quarter end − 1.</p><p>Category average = simple average of every direct growth fund in the category with a return that quarter.</p><p>Difference of ${CFG.bigGap} points or more: +2. Above average: +1. Within ±${CFG.tie}: 0. Below average: −1. Worse than −${CFG.bigGap}: −2.</p><p>Total points is the sum over 20 quarters.</p>`],
   yearly: ['Yearly points', `<p>Same rule as quarterly, applied to the last 5 calendar years.</p>`],
   quartile: ['Quartile checklist', `<p>Each calendar year the category is ranked by return and cut into four equal parts.</p><p>Weights: Q1 all 10 years ${W.q1_all10}, Q1 in 7+ ${W.q1_7}, Q1 in 5+ ${W.q1_5}, never Q4 ${W.no_q4}, has been in Q1 at least once ${W.never_q1}, Q1 or Q2 in 80% of years ${W.top_half_80}, in 70% ${W.top_half_70}. A fund meeting a higher bar also collects the lower ones.</p><p>Quartile score = ${CFG.qShare*100}% checklist + ${Math.round((1-CFG.qShare)*100)}% average percentile. The percentile separates funds with the same checklist.</p><p>Percentages use the years the fund existed, minimum 5.</p>`],
   top6: ['Top 6', `<p>Quarterly and yearly points are converted to 0–100: (points per period + 2) ÷ 4 × 100. Then weighted with the quartile score.</p><p>A fund needs all 20 quarters, all 5 years and ${CFG.minYears} years of history. Ties go to the higher yearly score.</p>`],
   roll3: ['3-year rolling returns', `<p>For every trading day: (NAV today ÷ NAV 3 years earlier)^(1/3) − 1. The table counts the share of these in each band.</p><p>Funds are compared over the same dates, so a younger fund is not favoured for having missed a bad market.</p>`],
   roll5: ['5-year rolling returns', `<p>For every trading day: (NAV today ÷ NAV 5 years earlier)^(1/5) − 1.</p><p>Finalists are the funds in any top-3 list (3-year or 5-year), ordered by their average share of periods at 10%, 12% and 15% or more, limited to 5.</p>`],
-  final: ['Risk measures', `<p>All use 36 monthly returns. Risk-free return is the actual return of a liquid fund.</p><p>Sharpe = yearly excess return ÷ standard deviation. Sortino uses only downside deviation. Beta and R² come from regression on the benchmark. Alpha = excess return not explained by beta.</p><p>Benchmarks are index funds standing in for total-return indices.</p><p>Lower is better for standard deviation, beta and expense ratio. Higher R² is scored better because alpha and beta are more reliable then.</p>`]
+  final: ['Final score', `<p>${CFG.blend.measures*100}% risk measures, ${CFG.blend.roll3*100}% 3-year rolling score, ${CFG.blend.roll5*100}% 5-year rolling score. A rolling score is the average of the shares of periods at 10%, 12% and 15% or more, over the same dates for all finalists.</p><p>Risk measures all use 36 monthly returns. Risk-free return is the actual return of a liquid fund.</p><p>Sharpe = yearly excess return ÷ standard deviation. Sortino uses only downside deviation. Beta and R² come from regression on the benchmark. Alpha = excess return not explained by beta.</p><p>Benchmarks are index funds standing in for total-return indices.</p><p>Lower is better for standard deviation, beta and expense ratio. Higher R² is scored better because alpha and beta are more reliable then.</p>`]
 };
 function methodPage(){
   return `<h2>Method and limits</h2>` + Object.values(HELP).map(([t,b]) => `<h3>${t}</h3>${b}`).join('') + `<h3>Limits to know</h3>
