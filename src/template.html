@@ -57,6 +57,11 @@ td.pin,th.pin{position:sticky;right:0;background:var(--panel);z-index:1}
 select.star{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:2px}
 aside{position:fixed;top:0;right:0;bottom:0;width:min(420px,100%);background:var(--panel);border-left:2px solid var(--accent);padding:calc(16px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) 24px 18px;overflow-y:auto;z-index:20;box-shadow:-8px 0 24px rgba(0,0,0,.18)}
 .why td{white-space:normal;text-align:left}
+.form{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0}
+.field{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mute)}
+input{font:14px var(--data);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:6px 8px;width:100%}
+.field input{width:170px}
+.entry td input{min-width:90px} .entry th:first-child,.entry td:first-child{min-width:170px}
 .link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-align:left;text-decoration:underline}
 svg text{fill:var(--mute);font:11px var(--data)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -83,27 +88,19 @@ const sg = v => v > 0 ? '+' + v : String(v);
 const COL = ['--s1','--s2','--s3','--s4','--s5'];
 const BK = ['Negative','0–8%','8–10%','10–12%','12–15%','15–20%','20%+'];
 const BC = ['var(--m2)','var(--m1)','var(--z)','var(--p1)','color-mix(in srgb,var(--p2) 45%,var(--p1))','color-mix(in srgb,var(--p2) 75%,var(--p1))','var(--p2)'];
-let store = {};
-try { store = JSON.parse(localStorage.getItem('stars') || '{}'); } catch (e) {}
 let cat = null, tab = 'verdict', mode = 'ret', full = false;
 
 const groups = {};
 Object.keys(D.categories).forEach(c => (groups[D.categories[c].group] = groups[D.categories[c].group] || []).push(c));
 const ORDER = ['Equity','Thematic','Hybrid'];
 const label = c => c.replace('Theme: ', '');
-$('#rail').innerHTML = '<button data-c="">All categories</button>' + ORDER.map(g => `<b>${g}</b>` + (groups[g] || []).map(c => `<button data-c="${esc(c)}">${esc(label(c))}</button>`).join('')).join('') + '<b>About</b><button data-c="~method">Method and limits</button>';
-$('#pick').innerHTML = '<option value="">All categories</option>' + ORDER.map(g => `<optgroup label="${g}">` + (groups[g] || []).map(c => `<option value="${esc(c)}">${esc(label(c))}</option>`).join('') + '</optgroup>').join('') + '<option value="~method">Method and limits</option>';
+$('#rail').innerHTML = '<button data-c="">All categories</button>' + ORDER.map(g => `<b>${g}</b>` + (groups[g] || []).map(c => `<button data-c="${esc(c)}">${esc(label(c))}</button>`).join('')).join('') + '<b>Calculators</b><button data-c="~sip">SIP and step-up SIP</button><button data-c="~net">Net worth projector</button><b>About</b><button data-c="~method">Method and limits</button>';
+$('#pick').innerHTML = '<option value="">All categories</option>' + ORDER.map(g => `<optgroup label="${g}">` + (groups[g] || []).map(c => `<option value="${esc(c)}">${esc(label(c))}</option>`).join('') + '</optgroup>').join('') + '<optgroup label="Calculators"><option value="~sip">SIP and step-up SIP</option><option value="~net">Net worth projector</option></optgroup><option value="~method">Method and limits</option>';
 $('#stamp').textContent = `Direct plan, growth option · performance up to ${D.asOf} · ${Object.keys(F).length} funds`;
 
-/* ---------- ratings and final score ---------- */
-function stars(c){ const s = store[c] || {}; const v = [s.ms, s.et].filter(Boolean).map(Number); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; }
+/* ---------- final score ---------- */
 function finalList(E){
-  const any = E.finalists.some(c => stars(c) !== null);
-  return E.finalists.map(c => {
-    const base = E.final[c].total, s = stars(c);
-    const total = any ? (1 - CFG.ratingShare) * base + CFG.ratingShare * (s === null ? 50 : (s - 1) / 4 * 100) : base;
-    return {c: String(c), base, total};
-  }).sort((a,b) => b.total - a.total);
+  return E.finalists.map(c => ({c: String(c), total: E.final[c].total})).sort((a,b) => b.total - a.total);
 }
 
 /* ---------- caveats ---------- */
@@ -137,9 +134,9 @@ function verdict(E, name){
   const weak = Object.entries(m.pct).filter(([k,v]) => v <= 30).map(([k]) => NICE[k]);
   const longRank = E.order.map(String).indexOf(w) + 1;
   let h = warnings(name, E) + `<div class="verdict"><div class="mute">Rank 1 in ${esc(label(name))}</div><div class="win">${nm(w)}</div>
-  <p>Number ${longRank} of ${E.eligible} on long-term consistency (rules 2 to 4) and first of ${L.length} finalists on the final score (risk measures plus rolling returns).
+  <p>Number ${longRank} of ${E.eligible} on long-term consistency (rules 2 to 4) and first of ${L.length} finalists on the final score (risk measures, rolling returns and SIP test).
   ${best.length ? ` Stronger than most peers on ${best.join(', ')}.` : ''}${weak.length ? ` Weaker than most peers on ${weak.join(', ')}.` : ''}</p>
-  <div class="facts">${[['Final score', f(L[0].total)+' / 100'],['Consistency score', f(co.total)+' / 100'],['3Y rolling score', f(m.roll3,0)],['5Y rolling score', f(m.roll5,0)],['3-year alpha', f(m.alpha,2)],['Sharpe', f(m.sharpe,2)],['Std deviation', f(m.stdev)+'%'],['Expense ratio', F[w].ter === null ? '–' : f(F[w].ter,2)+'%']].map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('')}</div></div>`;
+  <div class="facts">${[['Final score', f(L[0].total)+' / 100'],['Consistency score', f(co.total)+' / 100'],['3Y rolling score', f(m.roll3,0)],['5Y rolling score', f(m.roll5,0)],['SIP score', f(m.sip,0)],['3-year alpha', f(m.alpha,2)],['Sharpe', f(m.sharpe,2)],['Std deviation', f(m.stdev)+'%'],['Expense ratio', F[w].ter === null ? '–' : f(F[w].ter,2)+'%']].map(([a,b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('')}</div></div>`;
   h += `<h3>Finalists</h3><div class="scroll"><table><thead><tr><th>Fund</th><th>Quarter points<br>(20 quarters)</th><th>Year points<br>(5 years)</th><th>Years in Q1 / Q4</th><th>3Y rolling<br>≥12%</th><th>5Y rolling<br>≥12%</th><th class="score">Final score</th><th class="sc">Rank</th></tr></thead><tbody>`;
   L.forEach((x,i) => {
     const c = x.c, T = E.quartile.funds[c], r3 = E.roll3.funds[c].common, r5 = E.roll5.funds[c].common;
@@ -170,12 +167,12 @@ function points(E, key){
 function quartiles(E){
   const T = E.quartile, codes = Object.keys(T.funds).sort((a,b) => (T.funds[b].n >= 5) - (T.funds[a].n >= 5) || T.funds[b].score - T.funds[a].score);
   const Qs = [['q1_all10','Q1 all 10 yrs'],['q1_7','Q1 7+ yrs'],['q1_5','Q1 5+ yrs'],['no_q4','Never Q4'],['never_q1','Never Q1'],['top_half_80','Q1/Q2 80%'],['top_half_70','Q1/Q2 70%']];
-  let h = `<p class="small mute">Q1 is the best quarter of the category for that year. The current year is shown but not scored. For “Never Q1”, No is the better answer.</p><div class="scroll"><table><thead><tr><th>Fund</th>${T.labels.map(l => `<th>${l}</th>`).join('')}${Qs.map(([k,t],i) => `<th class="${i ? '' : 'score'}">${t}</th>`).join('')}<th class="sc">Checklist<br>/100</th><th class="sc">Avg percentile</th><th class="score">Quartile score</th></tr></thead><tbody>`;
+  let h = `<p class="small mute">Q1 is the best quarter of the category for that year. The current year is shown but not scored. For “Never Q1”, No is the better answer.</p><div class="scroll"><table><thead><tr><th>Fund</th>${T.labels.map(l => `<th>${l}</th>`).join('')}${Qs.map(([k,t],i) => `<th class="${i ? '' : 'score'}">${t}</th>`).join('')}<th class="sc">Checklist<br>/100</th><th class="sc">Avoids Q4<br>/100</th><th class="sc">Reaches Q1<br>/100</th><th class="score">Quartile score</th></tr></thead><tbody>`;
   const cls = ['', 'c2','c1','cm1','cm2'];
   codes.forEach(c => {
     const x = T.funds[c];
     h += `<tr class="${E.top.map(String).includes(c) ? 'top' : ''}"><td>${nm(c)}</td>` + x.q.map((q,i) => q === null ? '<td class="mute">–</td>' : `<td class="${cls[q]}" data-w="${nm(c)} · ${T.labels[i]}: return ${f(x.r[i],2)}% → quartile Q${q}">Q${q}</td>`).join('') +
-      Qs.map(([k],i) => `<td class="${i ? '' : 'score'}">${x.n >= 5 ? (x.flags[k] ? 'Yes' : 'No') : '–'}</td>`).join('') + `<td>${f(x.checklist,0)}</td><td>${f(x.avgpct,0)}</td><td class="score">${f(x.score)}</td></tr>`;
+      Qs.map(([k],i) => `<td class="${i ? '' : 'score'}">${x.n >= 5 ? (x.flags[k] ? 'Yes' : 'No') : '–'}</td>`).join('') + `<td>${f(x.checklist,0)}</td><td>${f(x.q4marks,0)}</td><td>${f(x.q1marks,0)}</td><td class="score">${f(x.score)}</td></tr>`;
   });
   return h + '</tbody></table></div><div class="readout" id="readout">Select any coloured cell to see that year’s return.</div>';
 }
@@ -230,20 +227,19 @@ function bump(E){
 
 function finalTab(E){
   const L = finalList(E), W = CFG.finalW;
-  const sel = (c,k,t) => `<select class="star" id="st-${k}-${c}" data-star="${c}" data-k="${k}" aria-label="${t} stars for ${nm(c)}"><option value="">–</option>${[1,2,3,4,5].map(v => `<option ${store[c] && store[c][k] == v ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-  const w = E.final[E.finalists[0]].weights, pc = k => Math.round((w[k] || 0) * 100);
+  const w = E.final[E.finalists[0]].weights, pc = k => Math.round((w[k] || 0) * 10) / 10;
   const five = w.roll5 !== undefined;
-  let h = `<p><b>Final score = ${pc('measures')}% risk measures + ${pc('roll3')}% 3-year rolling${five ? ` + ${pc('roll5')}% 5-year rolling` : ''}.</b> A rolling score is the average share of periods at 10%, 12% and 15% or more.</p>
+  let h = `<p><b>Final score = ${pc('measures')}% risk measures + ${pc('roll3')}% 3-year rolling${five ? ` + ${pc('roll5')}% 5-year rolling` : ''} + ${pc('sip')}% SIP test.</b> A rolling score is the average share of periods at 10%, 12% and 15% or more. The SIP score is on the “SIP test” tab.</p>
   ${five ? '' : '<div class="warn">Not every finalist has enough 5-year periods, so 5-year rolling returns are left out for this category.</div>'}
   <p>Risk measures use the 36 months to ${D.asOf} against <b>${esc(E.benchmark)}</b>. Each measure is scored 0 to 100 against ${E.peers} category peers, then weighted: ${Object.entries(W).map(([k,v]) => `${NICE[k]} ${v}%`).join(', ')}.</p>
-  <div class="scroll"><table class="tight"><thead><tr><th>Rank and fund</th><th>Expense<br>%</th><th>Alpha</th><th>Sharpe</th><th>Sortino</th><th>Std<br>dev %</th><th>Beta</th><th>R²</th><th>Morning-<br>star</th><th>ET<br>Money</th><th class="score">Mea-<br>sures</th><th class="sc">3Y<br>rolling</th><th class="sc">5Y<br>rolling</th><th class="sc">Final<br>score</th></tr></thead><tbody>`;
+  <div class="scroll"><table class="tight"><thead><tr><th>Rank and fund</th><th>Expense<br>%</th><th>Alpha</th><th>Sharpe</th><th>Sortino</th><th>Std<br>dev %</th><th>Beta</th><th>R²</th><th class="score">Mea-<br>sures</th><th class="sc">3Y<br>rolling</th><th class="sc">5Y<br>rolling</th><th class="sc">SIP<br>test</th><th class="sc">Final<br>score</th></tr></thead><tbody>`;
   L.forEach((x,i) => {
     const c = x.c, m = E.final[c];
     const cell = (k,v,d) => `<td data-w="${nm(c)} · ${NICE[k]} ${f(v,d)} beats ${f(m.pct[k],0)}% of peers → ${f(m.pct[k]*W[k]/100,1)} of ${W[k]} points">${f(v,d)}</td>`;
-    h += `<tr class="${i ? '' : 'top'}"><td>${i+1}. ${nm(c)}</td>${cell('ter',F[c].ter,2)}${cell('alpha',m.alpha,2)}${cell('sharpe',m.sharpe,2)}${cell('sortino',m.sortino,2)}${cell('stdev',m.stdev,1)}${cell('beta',m.beta,2)}${cell('r2',m.r2,2)}<td>${sel(c,'ms','Morningstar')}</td><td>${sel(c,'et','ET Money')}</td><td class="score">${f(m.measures)}</td><td>${f(m.roll3)}</td><td>${f(m.roll5)}</td><td class="sc">${f(x.total)}</td></tr>`;
+    h += `<tr class="${i ? '' : 'top'}"><td>${i+1}. ${nm(c)}</td>${cell('ter',F[c].ter,2)}${cell('alpha',m.alpha,2)}${cell('sharpe',m.sharpe,2)}${cell('sortino',m.sortino,2)}${cell('stdev',m.stdev,1)}${cell('beta',m.beta,2)}${cell('r2',m.r2,2)}<td class="score">${f(m.measures)}</td><td>${f(m.roll3)}</td><td>${f(m.roll5)}</td><td>${f(m.sip)}</td><td class="sc">${f(x.total)}</td></tr>`;
   });
-  h += `</tbody></table></div><div class="readout" id="readout">Select a measure to see its points. Morningstar and ET Money ratings are not freely downloadable: choose them above and they get ${CFG.ratingShare*100}% weight. They are saved in this browser only.</div>`;
-  h += `<h3>Rank over the last 3 years</h3><p class="small mute">Today’s finalists, re-scored at each quarter end, and at the latest month end, using only the data available on that date. 5-year rolling counts from the date all finalists have a year of such periods. Expense ratio is held at today’s value and star ratings are left out.</p>` + bump(E);
+  h += `</tbody></table></div><div class="readout" id="readout">Select a measure to see its points.</div>`;
+  h += `<h3>Rank over the last 3 years</h3><p class="small mute">Today’s finalists, re-scored at each quarter end, and at the latest month end, using only the data available on that date. 5-year rolling counts from the date all finalists have a year of such periods. Expense ratio is held at today’s value.</p>` + bump(E);
   h += `<div class="scroll" style="margin-top:8px"><table><thead><tr><th>Fund</th>${E.history.map(q => `<th>${q.label}</th>`).join('')}</tr></thead><tbody>` + E.finalists.map(c => `<tr><td>${nm(c)}</td>${E.history.map(q => `<td>${q.rank[c] ? `${q.rank[c]} <span class="mute">(${f(q.score[c],0)})</span>` : '–'}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
   h += '<h3>Probable reason for each change</h3><p class="small mute">Worked out from the numbers. It cannot see fund manager changes, portfolio shifts or news.</p><div class="scroll"><table class="why"><thead><tr><th>Fund</th><th style="text-align:left">As of</th><th style="text-align:left">Rank</th><th style="text-align:left">Reason</th></tr></thead><tbody>';
   let rows = '';
@@ -254,17 +250,102 @@ function finalTab(E){
   return h + (rows || '<tr><td colspan="4">No rank changes in this period.</td></tr>') + '</tbody></table></div>';
 }
 
+/* ---------- SIP test tab ---------- */
+const inr = v => '₹' + Math.round(v).toLocaleString('en-IN');
+function sipTab(E){
+  const S = E.sip, ys = Object.keys(S.years);
+  const codes = E.top.map(String).sort((a,b) => (S.score[b] ?? -1) - (S.score[a] ?? -1));
+  let h = `<p>${inr(CFG.sipAmount)} every month into each of the top ${codes.length}, valued on ${D.asOf}. Category average XIRR: ${ys.map(y => `${y} years ${f(S.years[y].avg)}%`).join(', ')}.</p>
+  <div class="scroll"><table><thead><tr><th>Fund</th>${ys.map(y => `<th>${y}Y<br>invested</th><th>${y}Y<br>value</th><th>${y}Y<br>XIRR %</th><th>${y}Y beats<br>% of peers</th>`).join('')}<th class="score">SIP score</th><th class="sc">Rating</th></tr></thead><tbody>`;
+  codes.forEach(c => {
+    const s = S.score[c];
+    const stars = s === null ? '–' : '★'.repeat(Math.min(5, 1 + Math.floor(s / 20)));
+    h += `<tr class="${E.finalists.map(String).includes(c) ? 'top' : ''}"><td>${nm(c)}</td>` + ys.map(y => {
+      const x = S.years[y].funds[c];
+      return x ? `<td>${inr(x.invested)}</td><td>${inr(x.value)}</td><td>${f(x.xirr,2)}</td><td>${f(x.pct,0)}</td>` : '<td>–</td><td>–</td><td>–</td><td>–</td>';
+    }).join('') + `<td class="score">${f(s)}</td><td class="sc">${stars}</td></tr>`;
+  });
+  return h + `</tbody></table></div><p class="small mute">Rows marked at the left are finalists. Peers: ${ys.map(y => `${S.years[y].n} funds with ${y} years`).join(', ')}.</p>`;
+}
+
+/* ---------- calculators ---------- */
+const load = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const calc = load('calc', {amount: 10000, rate: 12, years: 10, step: 10});
+const net = load('net', {years: 10, inflation: 6, rows: [
+  {name: 'Mutual funds (example)', value: 500000, sip: 10000, rate: 12, step: 10},
+  {name: 'PPF / EPF (example)', value: 300000, sip: 5000, rate: 7, step: 0}]});
+const num = (v, max) => Math.min(Math.max(Number(v) || 0, 0), max);
+const short = v => v >= 1e7 ? '₹' + (v/1e7).toFixed(2) + ' crore' : v >= 1e5 ? '₹' + (v/1e5).toFixed(2) + ' lakh' : inr(v);
+
+/* year-by-year growth: instalment at the start of each month at rate/12; money already held grows at the yearly rate */
+function grow(value, sip, rate, step, years){
+  const r = num(rate, 100) / 100, out = [];
+  let held = num(value, 1e13), pot = 0, p = num(sip, 1e10), paid = 0;
+  for (let y = 1; y <= years; y++) {
+    for (let m = 0; m < 12; m++) { pot = (pot + p) * (1 + r / 12); paid += p; }
+    held *= 1 + r;
+    out.push({year: y, monthly: p, invested: num(value, 1e13) + paid, value: held + pot});
+    p *= 1 + num(step, 100) / 100;
+  }
+  return out;
+}
+const field = (id, label, v, attr, step) => `<label class="field" for="${id}">${label}<input id="${id}" type="number" min="0" step="${step || 'any'}" value="${esc(v)}" ${attr}></label>`;
+const facts = a => `<div class="facts">${a.map(([k,v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+function bars(series){
+  const max = Math.max(...series.map(s => Math.max(s.value, s.invested)), 1), n = series.length;
+  const W = 720, H = 190, bw = (W - 20) / n;
+  return `<div class="scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:480px" role="img" aria-label="Value by year">` + series.map((s,i) => {
+    const x = 10 + i * bw, hv = s.value / max * 150, hi = Math.min(s.invested, s.value) / max * 150;
+    return `<rect x="${x+2}" y="${165-hv}" width="${bw-4}" height="${hv}" style="fill:var(--accent)"><title>Year ${s.year}: ${short(s.value)}</title></rect><rect x="${x+2}" y="${165-hi}" width="${bw-4}" height="${hi}" style="fill:var(--s2)"><title>Invested ${short(s.invested)}</title></rect>` + (n <= 20 || s.year % 5 === 0 ? `<text x="${x+bw/2}" y="182" text-anchor="middle">${s.year}</text>` : '');
+  }).join('') + '</svg></div><div class="legend"><span><i style="background:var(--s2)"></i>Money put in</span><span><i style="background:var(--accent)"></i>Growth</span></div>';
+}
+
+function sipPage(){
+  return `<h2>SIP and step-up SIP calculator</h2><p class="mute">Change any value. Results update as you type.</p>
+  <div class="form">${field('c-amount','Monthly SIP (₹)',calc.amount,'data-sip="amount"')}${field('c-rate','Expected return (% a year)',calc.rate,'data-sip="rate"')}${field('c-years','Period (years)',calc.years,'data-sip="years"',1)}${field('c-step','Step-up (% more each year)',calc.step,'data-sip="step"')}</div><div id="sipOut"></div>`;
+}
+function sipCalc(){
+  const years = Math.max(1, Math.round(num(calc.years, 50)));
+  const a = grow(0, calc.amount, calc.rate, 0, years), b = grow(0, calc.amount, calc.rate, calc.step, years);
+  const A = a[years-1], B = b[years-1];
+  const block = (title, x, series) => `<h3>${title}</h3>${facts([['You invest', short(x.invested)], ['Estimated gain', short(x.value - x.invested)], ['Worth after ' + years + ' years', short(x.value)]])}${bars(series)}`;
+  $('#sipOut').innerHTML = block('Regular SIP', A, a) + block(`Step-up SIP (+${num(calc.step,100)}% a year)`, B, b) +
+    `<p><b>Stepping up adds ${short(B.value - A.value)}</b> for ${short(B.invested - A.invested)} more invested.</p>
+    <h3>Year by year</h3><div class="scroll"><table><thead><tr><th>Year</th><th>SIP: monthly</th><th>Invested</th><th>Value</th><th class="score">Step-up: monthly</th><th class="sc">Invested</th><th class="sc">Value</th></tr></thead><tbody>${a.map((x,i) => `<tr><td>${x.year}</td><td>${inr(x.monthly)}</td><td>${inr(x.invested)}</td><td>${inr(x.value)}</td><td class="score">${inr(b[i].monthly)}</td><td>${inr(b[i].invested)}</td><td>${inr(b[i].value)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="small mute">Each instalment is paid at the start of the month and earns the yearly rate ÷ 12 per month, as most SIP calculators assume. Returns are not guaranteed; taxes and exit loads are ignored.</p>`;
+}
+
+function netPage(){
+  const cell = (i,k,v,label,type) => `<td><input id="n-${k}-${i}" aria-label="${label}" type="${type || 'number'}" ${type ? '' : 'min="0" step="any"'} value="${esc(v)}" data-row="${i}" data-k="${k}"></td>`;
+  return `<h2>Net worth projector</h2><p class="mute">One row for each investment. The figures marked “example” are placeholders. What you type is saved only in this browser and is not uploaded.</p>
+  <div class="form">${field('n-years','Period (years)',net.years,'data-net="years"',1)}${field('n-inflation','Inflation (% a year)',net.inflation,'data-net="inflation"')}</div>
+  <div class="scroll"><table class="entry"><thead><tr><th>Investment</th><th>Worth today (₹)</th><th>Monthly SIP (₹)</th><th>Return % a year</th><th>SIP step-up %</th><th></th></tr></thead><tbody>${net.rows.map((r,i) => `<tr>${cell(i,'name',r.name,'Investment name','text')}${cell(i,'value',r.value,'Worth today')}${cell(i,'sip',r.sip,'Monthly SIP')}${cell(i,'rate',r.rate,'Return % a year')}${cell(i,'step',r.step,'SIP step-up %')}<td><button class="btn" data-del="${i}" aria-label="Remove row">Remove</button></td></tr>`).join('')}</tbody></table></div>
+  <div class="row" style="margin-top:8px"><button class="btn" data-add>Add investment</button></div><div id="netOut"></div>`;
+}
+function netCalc(){
+  const years = Math.max(1, Math.round(num(net.years, 50)));
+  const each = net.rows.map(r => grow(r.value, r.sip, r.rate, r.step, years));
+  const total = Array.from({length: years}, (_, i) => ({year: i+1, invested: each.reduce((a,s) => a + s[i].invested, 0), value: each.reduce((a,s) => a + s[i].value, 0)}));
+  const last = total[years-1], today = net.rows.reduce((a,r) => a + num(r.value, 1e13), 0);
+  const real = v => v / Math.pow(1 + num(net.inflation, 50) / 100, years);
+  $('#netOut').innerHTML = facts([['Worth today', short(today)], ['Money you will add', short(last.invested - today)], ['Estimated gain', short(last.value - last.invested)], ['Worth after ' + years + ' years', short(last.value)], ['In today’s money', short(real(last.value))]]) + bars(total) +
+    `<h3>By investment, after ${years} years</h3><div class="scroll"><table><thead><tr><th>Investment</th><th>Today</th><th>Total put in</th><th class="score">Worth</th><th class="sc">Share</th></tr></thead><tbody>${net.rows.map((r,i) => `<tr><td>${esc(r.name)}</td><td>${inr(num(r.value,1e13))}</td><td>${inr(each[i][years-1].invested)}</td><td class="score">${inr(each[i][years-1].value)}</td><td>${f(last.value ? each[i][years-1].value / last.value * 100 : 0)}%</td></tr>`).join('')}</tbody></table></div>
+    <p class="small mute">Money held today grows at the yearly rate. SIPs are paid at the start of each month at the rate ÷ 12. Taxes and exit loads are ignored; returns are not guaranteed. Loans are not deducted, so enter your worth net of them.</p>`;
+}
+
 /* ---------- method text ---------- */
 const W = CFG.qw;
 const HELP = {
-  verdict: ['How the verdict is reached', `<p>1. Funds are grouped by category. 2. Points for 20 quarters. 3. Points for 5 calendar years. 4. Quartile checklist over 10 years. These three give the consistency score and the top 6. 5 and 6. The top 6 are compared on 3-year and 5-year rolling returns, which picks 5 finalists. 7. Finalists are ranked on expense ratio and 3-year risk measures, combined with their 3-year and 5-year rolling returns.</p>`],
+  verdict: ['How the verdict is reached', `<p>1. Funds are grouped by category. 2. Points for 20 quarters. 3. Points for 5 calendar years. 4. Quartile checklist over 10 years. These three give the consistency score and the top 6. 5 and 6. The top 6 are compared on 3-year and 5-year rolling returns, which picks 5 finalists. 7. Finalists are ranked on expense ratio and 3-year risk measures, combined with their 3-year and 5-year rolling returns and a SIP test.</p>`],
   quarterly: ['Quarterly points', `<p>Return = NAV at quarter end ÷ NAV at previous quarter end − 1.</p><p>Category average = simple average of every direct growth fund in the category with a return that quarter.</p><p>Difference of ${CFG.bigGap} points or more: +2. Above average: +1. Within ±${CFG.tie}: 0. Below average: −1. Worse than −${CFG.bigGap}: −2.</p><p>Total points is the sum over 20 quarters.</p>`],
   yearly: ['Yearly points', `<p>Same rule as quarterly, applied to the last 5 calendar years.</p>`],
-  quartile: ['Quartile checklist', `<p>Each calendar year the category is ranked by return and cut into four equal parts.</p><p>Weights: Q1 all 10 years ${W.q1_all10}, Q1 in 7+ ${W.q1_7}, Q1 in 5+ ${W.q1_5}, never Q4 ${W.no_q4}, has been in Q1 at least once ${W.never_q1}, Q1 or Q2 in 80% of years ${W.top_half_80}, in 70% ${W.top_half_70}. A fund meeting a higher bar also collects the lower ones.</p><p>Quartile score = ${CFG.qShare*100}% checklist + ${Math.round((1-CFG.qShare)*100)}% average percentile. The percentile separates funds with the same checklist.</p><p>Percentages use the years the fund existed, minimum 5.</p>`],
+  quartile: ['Quartile checklist', `<p>Each calendar year the category is ranked by return and cut into four equal parts.</p><p>Weights: Q1 all 10 years ${W.q1_all10}, Q1 in 7+ ${W.q1_7}, Q1 in 5+ ${W.q1_5}, never Q4 ${W.no_q4}, has been in Q1 at least once ${W.never_q1}, Q1 or Q2 in 80% of years ${W.top_half_80}, in 70% ${W.top_half_70}. A fund meeting a higher bar also collects the lower ones.</p><p>Quartile score = ${CFG.qScore.no_q4*100}% avoiding Q4 + ${CFG.qScore.q1*100}% reaching Q1 + ${CFG.qScore.checklist*100}% checklist + ${CFG.qScore.top_half*100}% share of years in Q1 or Q2.</p><p>Avoiding Q4: 100 if never in Q4, 0 if in Q4 in half the years or more. Reaching Q1: 0 if never, 100 if in half the years or more. A fund never in Q1 also loses ${CFG.neverQ1} points.</p><p>Percentages use the years the fund existed, minimum 5.</p>`],
   top6: ['Top 6', `<p>Quarterly and yearly points are converted to 0–100: (points per period + 2) ÷ 4 × 100. Then weighted with the quartile score.</p><p>A fund needs all 20 quarters, all 5 years and ${CFG.minYears} years of history. Ties go to the higher yearly score.</p>`],
+  sip: ['SIP test', `<p>₹${CFG.sipAmount.toLocaleString('en-IN')} on the first trading day of every month for 36 and for 60 months, valued on the last day. XIRR is the yearly return on those instalments.</p><p>Each length is scored 0 to 100 against every fund in the category with that much history. SIP score is the average. Stars: one for each 20 points.</p>`],
   roll3: ['3-year rolling returns', `<p>For every trading day: (NAV today ÷ NAV 3 years earlier)^(1/3) − 1. The table counts the share of these in each band.</p><p>Funds are compared over the same dates, so a younger fund is not favoured for having missed a bad market.</p>`],
   roll5: ['5-year rolling returns', `<p>For every trading day: (NAV today ÷ NAV 5 years earlier)^(1/5) − 1.</p><p>Finalists are the funds in any top-3 list (3-year or 5-year), ordered by their average share of periods at 10%, 12% and 15% or more, limited to 5.</p>`],
-  final: ['Final score', `<p>${CFG.blend.measures*100}% risk measures, ${CFG.blend.roll3*100}% 3-year rolling score, ${CFG.blend.roll5*100}% 5-year rolling score. A rolling score is the average of the shares of periods at 10%, 12% and 15% or more, over the same dates for all finalists.</p><p>Risk measures all use 36 monthly returns. Risk-free return is the actual return of a liquid fund.</p><p>Sharpe = yearly excess return ÷ standard deviation. Sortino uses only downside deviation. Beta and R² come from regression on the benchmark. Alpha = excess return not explained by beta.</p><p>Benchmarks are index funds standing in for total-return indices.</p><p>Lower is better for standard deviation, beta and expense ratio. Higher R² is scored better because alpha and beta are more reliable then.</p>`]
+  final: ['Final score', `<p>${CFG.blend.measures*100}% risk measures, ${CFG.blend.roll3*100}% 3-year rolling score, ${CFG.blend.roll5*100}% 5-year rolling score, ${CFG.blend.sip*100}% SIP score. A rolling score is the average of the shares of periods at 10%, 12% and 15% or more, over the same dates for all finalists.</p><p>Risk measures all use 36 monthly returns. Risk-free return is the actual return of a liquid fund.</p><p>Sharpe = yearly excess return ÷ standard deviation. Sortino uses only downside deviation. Beta and R² come from regression on the benchmark. Alpha = excess return not explained by beta.</p><p>Benchmarks are index funds standing in for total-return indices.</p><p>Lower is better for standard deviation, beta and expense ratio. Higher R² is scored better because alpha and beta are more reliable then.</p>`]
 };
 function methodPage(){
   return `<h2>Method and limits</h2>` + Object.values(HELP).map(([t,b]) => `<h3>${t}</h3>${b}`).join('') + `<h3>Limits to know</h3>
@@ -274,7 +355,7 @@ function methodPage(){
   <p>Sectoral and thematic funds are split into themes by fund name. Exit load, fund size, manager tenure and portfolio are not scored.</p>`;
 }
 
-const TABS = [['verdict','Verdict'],['quarterly','1 · Quarterly'],['yearly','2 · Yearly'],['quartile','3 · Quartiles'],['top6','4 · Top 6'],['roll3','5 · 3Y rolling'],['roll5','6 · 5Y rolling'],['final','7 · Final rank']];
+const TABS = [['verdict','Verdict'],['quarterly','1 · Quarterly'],['yearly','2 · Yearly'],['quartile','3 · Quartiles'],['top6','4 · Top 6'],['sip','5 · SIP test'],['roll3','6 · 3Y rolling'],['roll5','7 · 5Y rolling'],['final','8 · Final rank']];
 
 function render(){
   document.querySelectorAll('#rail button').forEach(b => b.setAttribute('aria-current', b.dataset.c === (cat || '')));
@@ -284,13 +365,15 @@ function render(){
   const M = $('#main');
   if (!cat) { M.innerHTML = overview(); return; }
   if (cat === '~method') { M.innerHTML = methodPage(); return; }
+  if (cat === '~sip') { M.innerHTML = sipPage(); sipCalc(); return; }
+  if (cat === '~net') { M.innerHTML = netPage(); netCalc(); return; }
   const E = D.categories[cat];
   const tabs = E.finalists ? TABS : TABS.slice(1,5);
   if (!tabs.some(t => t[0] === tab)) tab = tabs[0][0];
   let h = `<div class="bar"><div><h2>${esc(label(cat))}</h2><div class="mute small">${E.count} funds · ${E.eligible} qualify for ranking</div></div><button class="btn" data-help>How this is calculated</button></div>
   <div class="tabs" role="tablist">${tabs.map(([k,t]) => `<button role="tab" data-tab="${k}" aria-selected="${tab===k}">${t}</button>`).join('')}</div>`;
   if (!E.finalists) h += '<div class="warn">Too few funds with enough history to rank this category.</div>';
-  h += tab === 'verdict' ? verdict(E, cat) : tab === 'quarterly' || tab === 'yearly' ? points(E, tab) : tab === 'quartile' ? quartiles(E) : tab === 'top6' ? top6(E) : tab === 'roll3' ? rolling(E,'roll3',3) : tab === 'roll5' ? rolling(E,'roll5',5) : finalTab(E);
+  h += tab === 'verdict' ? verdict(E, cat) : tab === 'quarterly' || tab === 'yearly' ? points(E, tab) : tab === 'quartile' ? quartiles(E) : tab === 'top6' ? top6(E) : tab === 'sip' ? sipTab(E) : tab === 'roll3' ? rolling(E,'roll3',3) : tab === 'roll5' ? rolling(E,'roll5',5) : finalTab(E);
   M.innerHTML = h;
   const now = document.querySelector('.scroll'); if (now) now.scrollLeft = left;
 }
@@ -303,6 +386,8 @@ document.addEventListener('click', e => {
   else if (t.dataset.tab) { tab = t.dataset.tab; render(); if (!$('#drawer').hidden) help(); }
   else if (t.dataset.mode) { mode = t.dataset.mode; render(); }
   else if (t.dataset.full !== undefined) { full = t.dataset.full === '1'; render(); }
+  else if (t.hasAttribute('data-add')) { net.rows.push({name: 'New investment', value: 0, sip: 0, rate: 10, step: 0}); save('net', net); render(); }
+  else if (t.dataset.del !== undefined) { net.rows.splice(Number(t.dataset.del), 1); save('net', net); render(); }
   else if (t.hasAttribute('data-help')) help();
   else if (t.hasAttribute('data-close')) $('#drawer').hidden = true;
   else if (t.dataset.w && $('#readout')) $('#readout').textContent = t.dataset.w;
@@ -310,11 +395,10 @@ document.addEventListener('click', e => {
 function help(){ const [t,b] = HELP[tab]; const d = $('#drawer'); d.innerHTML = `<button class="btn" data-close>Close</button><h3>${t}</h3>${b}`; d.hidden = false; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#drawer').hidden = true; });
 $('#pick').addEventListener('change', e => go(e.target.value));
-document.addEventListener('change', e => {
-  const s = e.target.dataset.star; if (!s) return;
-  store[s] = store[s] || {}; store[s][e.target.dataset.k] = e.target.value;
-  try { localStorage.setItem('stars', JSON.stringify(store)); } catch (err) {}
-  const y = window.scrollY, id = e.target.id; render(); window.scrollTo(0,y); const el = document.getElementById(id); if (el) el.focus({preventScroll:true});
+document.addEventListener('input', e => {
+  if (e.target.dataset.sip) { calc[e.target.dataset.sip] = e.target.value; save('calc', calc); sipCalc(); }
+  else if (e.target.dataset.net) { net[e.target.dataset.net] = e.target.value; save('net', net); netCalc(); }
+  else if (e.target.dataset.row !== undefined) { net.rows[e.target.dataset.row][e.target.dataset.k] = e.target.value; save('net', net); netCalc(); }
 });
 render();
 window.__show = (c,t) => { cat = c; tab = t; render(); };
