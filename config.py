@@ -11,7 +11,14 @@ N_QUARTILE_YEARS = 10
 # Rule 4: weight of each yes/no question. (5) scores when the answer is NO.
 QUARTILE_WEIGHTS = {"q1_all10": 4, "q1_7": 3, "q1_5": 2, "no_q4": 3,
                     "never_q1": 1, "top_half_80": 3, "top_half_70": 2}
-QUARTILE_CHECKLIST_SHARE = 0.70   # rest = average percentile, to break ties
+# Quartile score: avoiding Q4 counts most, then how often the fund reaches Q1 (shares add to 1)
+QUARTILE_SCORE = {"no_q4": 0.35, "q1": 0.30, "checklist": 0.25, "top_half": 0.10}
+Q_FULL_SHARE = 0.5          # Q1 in half the years = full Q1 marks; Q4 in half the years = zero Q4 marks
+NEVER_Q1_PENALTY = 10       # extra points off a fund that has never been in Q1
+
+# SIP test on the top 6 (and on all peers, to rate them)
+SIP_AMOUNT = 3000
+SIP_YEARS = (3, 5)
 
 # Rule 5: composite used to pick the top 6
 COMPOSITE = {"quarterly": 0.35, "yearly": 0.35, "quartile": 0.30}
@@ -23,9 +30,8 @@ FINALISTS = 5
 # Rule 8: weights (percent). Morningstar / ET Money are typed in on the website.
 FINAL_WEIGHTS = {"alpha": 25, "sharpe": 20, "sortino": 20, "stdev": 10,
                  "beta": 5, "r2": 5, "ter": 15}
-# Final score = risk measures + 3-year rolling + 5-year rolling (shares add to 1)
-FINAL_BLEND = {"measures": 0.60, "roll3": 0.20, "roll5": 0.20}
-RATINGS_SHARE = 0.15              # share given to star ratings once you enter them
+# Final score = risk measures + 3-year rolling + 5-year rolling + SIP test (shares add to 1)
+FINAL_BLEND = {"measures": 0.50, "roll3": 0.15, "roll5": 0.15, "sip": 0.20}
 HISTORY_QUARTERS = 12
 
 # Benchmarks: index funds stand in for total-return indices (AMFI scheme codes)
