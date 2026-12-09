@@ -193,9 +193,16 @@ def quartile_block(funds, years, ytd_end):
         checklist = got / sum(w.values()) * 100
         ps = [x for x in pct[c][:n_scored] if x is not None]
         avgp = float(np.mean(ps)) if ps else 0.0
+        q4_marks = max(0.0, 1 - (q4 / n) / C.Q_FULL_SHARE) * 100 if n else 0.0
+        q1_marks = min((q1 / n) / C.Q_FULL_SHARE, 1.0) * 100 if n else 0.0
+        S = C.QUARTILE_SCORE
+        score = (S["no_q4"] * q4_marks + S["q1"] * q1_marks + S["checklist"] * checklist + S["top_half"] * half * 100)
+        if n and q1 == 0:
+            score = max(0.0, score - C.NEVER_Q1_PENALTY)
         out[c] = {"r": rets[c], "q": q[c], "n": n, "q1": q1, "q4": q4, "half": half * 100,
+                  "q4marks": q4_marks, "q1marks": q1_marks,
                   "flags": flags, "checklist": checklist, "avgpct": avgp,
-                  "score": C.QUARTILE_CHECKLIST_SHARE * checklist + (1 - C.QUARTILE_CHECKLIST_SHARE) * avgp}
+                  "score": score}
     return {"labels": [p[0] for p in periods], "funds": out}
 
 
@@ -222,6 +229,55 @@ def rolling_block(funds, top, years):
     picks = {k: sorted(usable, key=lambda c: (-out[c]["common"][k], -out[c]["common"]["avg"]))[:3]
              for k in ("gt10", "gt12", "gt15")}
     return {"start": start.strftime("%d %b %Y") if start is not None else None, "funds": out, "picks": picks}
+
+
+# ---------------------------------------------------------------- SIP test
+def xirr(dates, flows):
+    """Annual return that makes the dated cash flows net to zero (bisection)."""
+    t = np.array([(d - dates[0]).days / 365.0 for d in dates])
+    f = np.array(flows, dtype=float)
+    lo, hi = -0.99, 5.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if np.sum(f / (1 + mid) ** t) > 0:
+            lo = mid
+        else:
+            hi = mid
+    return float(mid * 100)
+
+
+def sip_run(fund, end, years):
+    """SIP on the first trading day of each month for `years`, valued on `end`."""
+    months = [end.replace(day=1) - pd.DateOffset(months=k) for k in range(years * 12 - 1, -1, -1)]
+    if fund.first > months[0]:
+        return None
+    days = [fund.trade[fund.trade.searchsorted(m)] for m in months]
+    units = sum(C.SIP_AMOUNT / fund.at(d) for d in days)
+    value = units * fund.at(end)
+    invested = C.SIP_AMOUNT * len(days)
+    return {"invested": invested, "value": float(value),
+            "xirr": xirr(days + [end], [-C.SIP_AMOUNT] * len(days) + [value])}
+
+
+def sip_table(funds, codes, end):
+    """For each SIP length: every peer's result with its percentile (0-100) on XIRR."""
+    out = {}
+    for y in C.SIP_YEARS:
+        res = {c: r for c in codes if (r := sip_run(funds[c], end, y))}
+        col = pd.Series({c: r["xirr"] for c, r in res.items()}, dtype=float)
+        rank, n = col.rank(), len(col)
+        for c in res:
+            res[c]["pct"] = float((rank[c] - 1) / (n - 1) * 100) if n > 1 else 50.0
+        out[y] = {"funds": res, "avg": float(col.mean()) if n else None, "n": n}
+    return out
+
+
+def sip_scores(table, finalists):
+    """SIP score = mean percentile over the lengths that every finalist has."""
+    years = [y for y in table if all(c in table[y]["funds"] for c in finalists)]
+    if not years:
+        return None
+    return {c: float(np.mean([table[y]["funds"][c]["pct"] for y in years])) for c in finalists}
 
 
 # ---------------------------------------------------------------- rule 8
@@ -287,7 +343,7 @@ def final_totals(scores, rolls, finalists):
     return out
 
 
-ROLL_NAME = {"roll3": "3-year rolling score", "roll5": "5-year rolling score"}
+ROLL_NAME = {"roll3": "3-year rolling score", "roll5": "5-year rolling score", "sip": "SIP score"}
 
 
 def explain(c, k, hist, names, qret, qavg):
@@ -451,6 +507,8 @@ def main():
                         table[c] = {**risk_metrics(month_returns(funds[c], ends), b, rf), "ter": universe[c]["ter"]}
                 scores = metric_scores(table)
                 rolls = {n: rolling_scores(series[n], finalists, end) for n in series}
+                sips = sip_table(funds, codes, end)
+                rolls["sip"] = sip_scores(sips, finalists)
                 blend = final_totals(scores, rolls, finalists)
                 ranked = sorted(blend, key=lambda c: -blend[c]["total"])
                 hist.append({"end": end, "metrics": table, "scores": scores, "blend": blend,
@@ -470,9 +528,16 @@ def main():
             final = {c: {**now["metrics"][c], "pct": {m: float(now["scores"].loc[c, m]) for m in C.FINAL_WEIGHTS},
                          "measures": float(now["scores"].loc[c, "total"]),
                          "roll3": now["blend"][c]["parts"].get("roll3"), "roll5": now["blend"][c]["parts"].get("roll5"),
-                         "weights": now["blend"][c]["weights"],
+                         "sip": now["blend"][c]["parts"].get("sip"),
+                         "weights": {k: v * 100 for k, v in now["blend"][c]["weights"].items()},
                          "total": now["blend"][c]["total"]} for c in finalists}
             final_order = sorted(finalists, key=lambda c: -final[c]["total"])
+            sips = sip_table(funds, codes, as_of)
+            sip_out = {"years": {str(y): {"avg": sips[y]["avg"], "n": sips[y]["n"],
+                                          "funds": {c: sips[y]["funds"].get(c) for c in top}} for y in sips},
+                       "score": {c: (float(np.mean(v)) if (v := [sips[y]["funds"][c]["pct"] for y in sips
+                                                                  if c in sips[y]["funds"]]) else None) for c in top}}
+            entry["sip"] = sip_out
             entry.update({"roll3": R3, "roll5": R5, "rollScore": rs, "finalists": final_order,
                           "final": final, "history": H, "benchmark": bname, "peers": len(now["metrics"])})
         categories[cat] = entry
@@ -481,8 +546,8 @@ def main():
     out = {"asOf": as_of.strftime("%d %b %Y"), "latestNav": latest.strftime("%d %b %Y"),
            "funds": used, "categories": categories,
            "config": {"bigGap": C.BIG_GAP, "tie": C.TIE_BAND, "qw": C.QUARTILE_WEIGHTS,
-                      "qShare": C.QUARTILE_CHECKLIST_SHARE, "composite": C.COMPOSITE,
-                      "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "blend": C.FINAL_BLEND, "ratingShare": C.RATINGS_SHARE}}
+                      "qScore": C.QUARTILE_SCORE, "qFull": C.Q_FULL_SHARE, "neverQ1": C.NEVER_Q1_PENALTY, "sipAmount": C.SIP_AMOUNT, "composite": C.COMPOSITE,
+                      "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "blend": C.FINAL_BLEND}}
 
     def clean(o):
         if isinstance(o, dict): return {str(k): clean(v) for k, v in o.items()}
