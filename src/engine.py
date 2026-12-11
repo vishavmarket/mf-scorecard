@@ -135,30 +135,56 @@ class Fund:
 
 
 # ---------------------------------------------------------------- rules 2-4
-def points(diff):
-    if diff is None:
-        return None
-    if diff >= C.BIG_GAP: return 2
-    if diff > C.TIE_BAND: return 1
-    if diff >= -C.TIE_BAND: return 0
-    if diff >= -C.BIG_GAP: return -1
-    return -2
+def band_points(position):
+    """Points for a fund's position among peers (0 = worst, 100 = best), from config.POINT_BANDS."""
+    position = round(position, 6)
+    for lo, pts in C.POINT_BANDS:
+        if position >= lo:
+            return pts
+    return C.POINT_BANDS[-1][1]
 
 
 def period_block(funds, periods):
-    """periods = [(label, start, end)]. Returns category averages and per-fund returns/points."""
+    """periods = [(label, start, end)]. Each period, funds with a return are ranked against each other;
+    the rank gives the points. Also returns the category average (shown, not used for points)."""
     rets = {c: [f.ret(a, b) for _, a, b in periods] for c, f in funds.items()}
-    avg = []
+    avg, peers = [], []
+    pts = {c: [None] * len(periods) for c in funds}
+    rk = {c: [None] * len(periods) for c in funds}
     for i in range(len(periods)):
-        v = [r[i] for r in rets.values() if r[i] is not None]
-        avg.append(float(np.mean(v)) if v else None)
+        col = pd.Series({c: r[i] for c, r in rets.items() if r[i] is not None}, dtype=float).dropna()
+        n = len(col)
+        peers.append(n)
+        avg.append(float(col.mean()) if n else None)
+        if not n:
+            continue
+        asc = col.rank(method="average")                       # 1 = worst; ties share the average rank
+        for c in col.index:
+            pts[c][i] = band_points((asc[c] - 0.5) / n * 100)
+            rk[c][i] = float(n - asc[c] + 1)                   # 1 = best
     out = {}
     for c, r in rets.items():
-        p = [points(None if x is None else x - avg[i]) for i, x in enumerate(r)]
-        have = [x for x in p if x is not None]
-        out[c] = {"r": r, "p": p, "score": sum(have), "n": len(have),
+        have = [x for x in pts[c] if x is not None]
+        out[c] = {"r": r, "p": pts[c], "rk": rk[c], "score": sum(have), "n": len(have),
                   "per": sum(have) / len(have) if have else None}
-    return {"labels": [p[0] for p in periods], "avg": avg, "funds": out}
+    return {"labels": [p[0] for p in periods], "avg": avg, "peers": peers, "funds": out}
+
+
+def windows(end):
+    """Quarters, calendar years (rule 3) and quartile years (rule 4) as they stand on `end`."""
+    qends = pd.date_range(end=end, periods=C.N_QUARTERS + 1, freq="QE")
+    quarters = [(f"{['Mar','Jun','Sep','Dec'][b.quarter-1]}-{b.year % 100}", a, b) for a, b in zip(qends[:-1], qends[1:])]
+    last_year = end.year if (end.month, end.day) == (12, 31) else end.year - 1
+    years5 = [(str(y), pd.Timestamp(y - 1, 12, 31), pd.Timestamp(y, 12, 31)) for y in range(last_year - C.N_YEARS + 1, last_year + 1)]
+    years10 = list(range(last_year - C.N_QUARTILE_YEARS + 1, last_year + 1))
+    return quarters, years5, years10
+
+
+def consistency_total(q_per, y_per, q_score):
+    """Rule 5 composite (0-100) from quarterly and yearly points per period and the quartile score."""
+    a, b = (q_per + 2) / 4 * 100, (y_per + 2) / 4 * 100
+    return {"quarterly": a, "yearly": b, "quartile": q_score,
+            "total": C.COMPOSITE["quarterly"] * a + C.COMPOSITE["yearly"] * b + C.COMPOSITE["quartile"] * q_score}
 
 
 def quartile_block(funds, years, ytd_end):
@@ -329,8 +355,24 @@ def rolling_scores(series, finalists, end):
     return {c: float(np.mean([(cut[c][start:].values >= t).mean() * 100 for t in (10, 12, 15)])) for c in finalists}
 
 
+def consistency_scores(funds, finalists, end):
+    """Consistency score (rules 2-4, same formula as the top-6 composite) per finalist as known on `end`.
+    Needs the same data the shortlist needs: 20 quarters and 5 calendar years. None if any finalist
+    lacks it, so no fund is compared with one that has no figure."""
+    quarters, years5, years10 = windows(end)
+    Q, Y = period_block(funds, quarters), period_block(funds, years5)
+    T = quartile_block(funds, years10, end)
+    out = {}
+    for c in finalists:
+        if Q["funds"][c]["n"] < C.N_QUARTERS or Y["funds"][c]["n"] < C.N_YEARS:
+            return None
+        out[c] = consistency_total(Q["funds"][c]["per"], Y["funds"][c]["per"], T["funds"][c]["score"])["total"]
+    return out
+
+
 def final_totals(scores, rolls, finalists):
-    """Blend risk-measure score with rolling scores; unavailable parts are left out and re-weighted."""
+    """Blend risk-measure score with the other scores (consistency, rolling, SIP); unavailable parts are
+    left out and the rest re-weighted."""
     out = {}
     for c in finalists:
         if c not in scores.index:
@@ -343,7 +385,8 @@ def final_totals(scores, rolls, finalists):
     return out
 
 
-ROLL_NAME = {"roll3": "3-year rolling score", "roll5": "5-year rolling score", "sip": "SIP score"}
+ROLL_NAME = {"consistency": "consistency score", "roll3": "3-year rolling score",
+             "roll5": "5-year rolling score", "sip": "SIP score"}
 
 
 def explain(c, k, hist, names, qret, qavg):
@@ -445,11 +488,7 @@ def main():
         u["ter"] = ters.get(key(u["name"]))
     print("expense ratio matched:", sum(u["ter"] is not None for u in universe.values()))
 
-    qends = pd.date_range(end=as_of, periods=C.N_QUARTERS + 1, freq="QE")
-    quarters = [(f"{['Mar','Jun','Sep','Dec'][b.quarter-1]}-{b.year % 100}", a, b) for a, b in zip(qends[:-1], qends[1:])]
-    last_year = as_of.year if (as_of.month, as_of.day) == (12, 31) else as_of.year - 1
-    years5 = [(str(y), pd.Timestamp(y - 1, 12, 31), pd.Timestamp(y, 12, 31)) for y in range(last_year - C.N_YEARS + 1, last_year + 1)]
-    years10 = list(range(last_year - C.N_QUARTILE_YEARS + 1, last_year + 1))
+    quarters, years5, years10 = windows(as_of)
     hist_ends = list(pd.date_range(end=as_of, periods=C.HISTORY_QUARTERS, freq="QE"))
     if hist_ends[-1] != as_of:
         hist_ends.append(as_of)          # latest month, on top of the 12 quarter ends
@@ -471,11 +510,7 @@ def main():
         eligible = full if relaxed else old
         comp = {}
         for c in eligible:
-            a = (Q["funds"][c]["per"] + 2) / 4 * 100
-            b = (Y["funds"][c]["per"] + 2) / 4 * 100
-            t = T["funds"][c]["score"]
-            comp[c] = {"quarterly": a, "yearly": b, "quartile": t,
-                       "total": C.COMPOSITE["quarterly"] * a + C.COMPOSITE["yearly"] * b + C.COMPOSITE["quartile"] * t}
+            comp[c] = consistency_total(Q["funds"][c]["per"], Y["funds"][c]["per"], T["funds"][c]["score"])
         order = sorted(comp, key=lambda c: (-round(comp[c]["total"], 4), -comp[c]["yearly"], -T["funds"][c]["avgpct"]))
         top = order[:C.TOP_N]
 
@@ -509,6 +544,7 @@ def main():
                 rolls = {n: rolling_scores(series[n], finalists, end) for n in series}
                 sips = sip_table(funds, codes, end)
                 rolls["sip"] = sip_scores(sips, finalists)
+                rolls["consistency"] = consistency_scores(fs, finalists, end)
                 blend = final_totals(scores, rolls, finalists)
                 ranked = sorted(blend, key=lambda c: -blend[c]["total"])
                 hist.append({"end": end, "metrics": table, "scores": scores, "blend": blend,
@@ -529,6 +565,7 @@ def main():
                          "measures": float(now["scores"].loc[c, "total"]),
                          "roll3": now["blend"][c]["parts"].get("roll3"), "roll5": now["blend"][c]["parts"].get("roll5"),
                          "sip": now["blend"][c]["parts"].get("sip"),
+                         "consistency": now["blend"][c]["parts"].get("consistency"),
                          "weights": {k: v * 100 for k, v in now["blend"][c]["weights"].items()},
                          "total": now["blend"][c]["total"]} for c in finalists}
             final_order = sorted(finalists, key=lambda c: -final[c]["total"])
@@ -545,7 +582,7 @@ def main():
     used = {c: {**u, "since": funds[c].first.strftime("%b %Y")} for c, u in universe.items()}
     out = {"asOf": as_of.strftime("%d %b %Y"), "latestNav": latest.strftime("%d %b %Y"),
            "funds": used, "categories": categories,
-           "config": {"bigGap": C.BIG_GAP, "tie": C.TIE_BAND, "qw": C.QUARTILE_WEIGHTS,
+           "config": {"pointBands": C.POINT_BANDS, "qw": C.QUARTILE_WEIGHTS,
                       "qScore": C.QUARTILE_SCORE, "qFull": C.Q_FULL_SHARE, "neverQ1": C.NEVER_Q1_PENALTY, "sipAmount": C.SIP_AMOUNT, "composite": C.COMPOSITE,
                       "minYears": C.MIN_HISTORY_YEARS, "finalW": C.FINAL_WEIGHTS, "blend": C.FINAL_BLEND}}
 
