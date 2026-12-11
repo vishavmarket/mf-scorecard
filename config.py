@@ -1,8 +1,9 @@
 """All the rules and judgement calls in one place. Change a number, re-run, done."""
 
-# Rule 2 and 3: points for (fund return - category average), in percentage points
-BIG_GAP = 2.0      # at least this much above = +2, more than this below = -2
-TIE_BAND = 0.10    # within +/- this of the average counts as "average" (0 points)
+# Rule 2 and 3: points come from where the fund ranks among category peers in that period.
+# Position = (rank from the bottom - 0.5) / number of peers x 100, so 100 is best and 0 is worst.
+# Read each pair as (position at least, points); the first pair that fits is used.
+POINT_BANDS = ((80, 2), (60, 1), (40, 0), (20, -1), (0, -2))
 
 N_QUARTERS = 20
 N_YEARS = 5
@@ -30,8 +31,8 @@ FINALISTS = 5
 # Rule 8: weights (percent). Morningstar / ET Money are typed in on the website.
 FINAL_WEIGHTS = {"alpha": 25, "sharpe": 20, "sortino": 20, "stdev": 10,
                  "beta": 5, "r2": 5, "ter": 15}
-# Final score = risk measures + 3-year rolling + 5-year rolling + SIP test (shares add to 1)
-FINAL_BLEND = {"measures": 0.50, "roll3": 0.15, "roll5": 0.15, "sip": 0.20}
+# Final score = risk measures + consistency (rules 2-4) + 3-year rolling + 5-year rolling + SIP test (shares add to 1)
+FINAL_BLEND = {"measures": 0.40, "consistency": 0.30, "roll3": 0.10, "roll5": 0.10, "sip": 0.10}
 HISTORY_QUARTERS = 12
 
 # Benchmarks: index funds stand in for total-return indices (AMFI scheme codes)
