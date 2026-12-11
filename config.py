@@ -28,7 +28,7 @@ FALLBACK_HISTORY_YEARS = 5        # used only if fewer than 6 funds have 7 years
 TOP_N = 6
 FINALISTS = 5
 
-# Rule 8: weights (percent). Morningstar / ET Money are typed in on the website.
+# Rule 8: weights (percent).
 FINAL_WEIGHTS = {"alpha": 25, "sharpe": 20, "sortino": 20, "stdev": 10,
                  "beta": 5, "r2": 5, "ter": 15}
 # Final score = risk measures + consistency (rules 2-4) + 3-year rolling + 5-year rolling + SIP test (shares add to 1)
