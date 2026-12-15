@@ -411,6 +411,77 @@ document.addEventListener('input', e => {
   else if (e.target.dataset.row !== undefined) { net.rows[e.target.dataset.row][e.target.dataset.k] = e.target.value; save('net', net); netCalc(); }
 });
 render();
-window.__show = (c,t) => { cat = c; tab = t; render(); };
+/* ---------- click a column heading to sort; the category average row stays on top ---------- */
+(function(){
+  const st = document.createElement('style');
+  st.textContent = '#main table.sortable th[data-col]{cursor:pointer;user-select:none}#main table.sortable th[data-col]:hover{color:var(--ink)}#main th[data-sort="desc"]::after{content:" ▼";color:var(--accent)}#main th[data-sort="asc"]::after{content:" ▲";color:var(--accent)}';
+  document.head.appendChild(st);
+  let sortS = null, lastKey = null;
+  const sortKey = () => cat + '|' + tab;
+  const cellVal = (td, col) => {
+    if (!td) return null;
+    const t = td.textContent.trim().replace(/−/g, '-');
+    if (col === 0) return t.replace(/^\d+\.\s*/, '').toLowerCase();
+    if (!t || t === '–') return null;
+    if (t[0] === '★') return t.length;
+    if (/^Q\d$/.test(t)) return Number(t[1]);
+    if (t === 'Yes') return 1;
+    if (t === 'No') return 0;
+    const m = t.replace(/[₹,%+]/g, '').match(/^-?\d*\.?\d+/);
+    return m ? parseFloat(m[0]) : null;
+  };
+  function paintSort(){
+    document.querySelectorAll('#main table.sortable').forEach(t => {
+      const on = sortS && sortS.key === sortKey() && sortS.ti === t.dataset.ti;
+      t.querySelectorAll('thead th').forEach(h => {
+        if (on && Number(h.dataset.col) === sortS.col) { h.dataset.sort = sortS.dir; h.setAttribute('aria-sort', sortS.dir === 'asc' ? 'ascending' : 'descending'); }
+        else { delete h.dataset.sort; h.removeAttribute('aria-sort'); }
+      });
+      let rows = t._rows.slice();
+      if (on) {
+        const dir = sortS.dir === 'asc' ? 1 : -1, col = sortS.col;
+        const pinned = rows.filter(r => r.classList.contains('avg'));
+        const rest = rows.filter(r => !r.classList.contains('avg'));
+        rest.sort((a, b) => {
+          const x = cellVal(a.cells[col], col), y = cellVal(b.cells[col], col);
+          if (x === null && y === null) return 0;
+          if (x === null) return 1;
+          if (y === null) return -1;
+          return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
+        });
+        rows = pinned.concat(rest);
+      }
+      rows.forEach(r => t.tBodies[0].appendChild(r));
+    });
+  }
+  const baseRender = render;
+  render = function(){
+    baseRender();
+    if (!cat || cat[0] === '~') { sortS = null; lastKey = null; return; }
+    if (lastKey !== sortKey()) sortS = null;
+    lastKey = sortKey();
+    document.querySelectorAll('#main table').forEach((t, i) => {
+      if (t.classList.contains('why') || t.tBodies[0].rows.length < 4) return;
+      t.classList.add('sortable'); t.dataset.ti = String(i);
+      t._rows = [...t.tBodies[0].rows];
+      t.querySelectorAll('thead th').forEach((h, k) => { h.dataset.col = String(k); h.tabIndex = 0; h.title = 'Click to sort'; });
+    });
+    paintSort();
+  };
+  document.addEventListener('click', e => {
+    const h = e.target.closest('#main table.sortable th[data-col]'); if (!h) return;
+    const t = h.closest('table'), col = Number(h.dataset.col), key = sortKey();
+    const same = sortS && sortS.key === key && sortS.ti === t.dataset.ti && sortS.col === col;
+    if (same && sortS.dir === 'asc') sortS = null;                       // third click: back to the original order
+    else if (same) sortS = {key, ti: t.dataset.ti, col, dir: 'asc'};
+    else sortS = {key, ti: t.dataset.ti, col, dir: col === 0 ? 'asc' : 'desc'};
+    paintSort();
+  });
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('#main table.sortable th[data-col]')) { e.preventDefault(); e.target.click(); }
+  });
+})();
+render();
+  window.__show = (c,t) => { cat = c; tab = t; render(); };
 })().catch(err => { document.getElementById('main').textContent = 'Could not load the data file: ' + err.message; });
 </script>
